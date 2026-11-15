@@ -17,7 +17,7 @@ let rainbow_token_event = null;
 let per_doc_reversed_keys_to_highlight = new Map(); // Stores per-doc reversed (leaf->root instead of root->leaf) key paths to highlight.
 
 let client_html_template = null;
-var web_extension_uri = null;
+let web_extension_uri = null;
 
 // Start with rainbow2 because rainbow1 has no color.
 const rainbow_token_types = [/*'rainbow1', */'rainbow2', 'rainbow4', 'rainbow10', 'rainbow8', 'rainbow5', 'rainbow6', 'rainbow9', 'rainbow7'/*, 'rainbow3'*/];
@@ -29,13 +29,12 @@ const max_num_keys_to_highlight = rainbow_token_types.length;
 const scratch_buf_marker = 'vscode_rbql_scratch';
 let rbql_context = null;
 
-var _unit_test_last_warnings = null; // For unit tests only.
-var _unit_test_last_rbql_report = null; // For unit tests only.
+let _unit_test_last_warnings = null; // For unit tests only.
+let _unit_test_last_rbql_report = null; // For unit tests only.
 
-// TODO add proper readme with a screenshot.
+let wipeout_enforcer_ambient_decoration = null;
 
 // TODO (post MVP): add option to highlight by last key path only.
-// TODO (post MVP): use vscode channel for logging like in rainbow csv instead of console.log
 
 
 const preview_window_size = 20;
@@ -233,14 +232,16 @@ function get_keys_to_highlight(document) {
 }
 
 
-function push_ambient_tokens_between_positions(document, ambientTokenType, lastPushedPosition, currentPosition, builder) {
+function push_ambient_tokens_between_positions(document, ambientTokenType, lastPushedPosition, currentPosition, builder, ambient_ranges) {
     // Nothing to push if positions are the same or current is before last
     if (currentPosition.isBeforeOrEqual(lastPushedPosition)) {
         return;
     }
 
     if (lastPushedPosition.line === currentPosition.line) {
-        builder.push(new vscode.Range(lastPushedPosition, currentPosition), ambientTokenType);
+        let range = new vscode.Range(lastPushedPosition, currentPosition);
+        builder.push(range, ambientTokenType);
+        ambient_ranges.push(range);
         return;
     }
     // Multi-line - push token for remainder of first line
@@ -248,6 +249,7 @@ function push_ambient_tokens_between_positions(document, ambientTokenType, lastP
     if (lastPushedPosition.character < firstLineText.length) {
         let range = new vscode.Range(lastPushedPosition, new vscode.Position(lastPushedPosition.line, firstLineText.length));
         builder.push(range, ambientTokenType);
+        ambient_ranges.push(range);
     }
 
     // Push tokens for intermediate full lines
@@ -256,6 +258,7 @@ function push_ambient_tokens_between_positions(document, ambientTokenType, lastP
         if (lineText.length > 0) {
             let range = new vscode.Range(line, 0, line, lineText.length);
             builder.push(range, ambientTokenType);
+            ambient_ranges.push(range);
         }
     }
 
@@ -263,6 +266,7 @@ function push_ambient_tokens_between_positions(document, ambientTokenType, lastP
     if (currentPosition.character > 0) {
         let range = new vscode.Range(currentPosition.line, 0, currentPosition.line, currentPosition.character);
         builder.push(range, ambientTokenType);
+        ambient_ranges.push(range);
     }
 }
 
@@ -274,7 +278,7 @@ function push_ambient_tokens_between_positions(document, ambientTokenType, lastP
  * @param {string} path - Current path
  * @param {vscode.Position} lastPushedPosition
  */
-function push_current_node(document, keys_to_highlight, builder, node, current_path, lastPushedPosition) {
+function push_current_node(document, keys_to_highlight, builder, node, current_path, lastPushedPosition, ambient_ranges) {
     let current_path_signature = rainbow_utils.get_path_signature(current_path.slice().reverse());
     let highlight_index = 0;
     for (highlight_index = 0; highlight_index < keys_to_highlight.length; highlight_index++) {
@@ -297,7 +301,7 @@ function push_current_node(document, keys_to_highlight, builder, node, current_p
     }
     let current_range_start = new vscode.Position(start_line, start_col);
     let current_range_end = new vscode.Position(end_line, end_col);
-    push_ambient_tokens_between_positions(document, ambient_token_type, lastPushedPosition, current_range_start, builder);
+    push_ambient_tokens_between_positions(document, ambient_token_type, lastPushedPosition, current_range_start, builder, ambient_ranges);
     let current_range = new vscode.Range(current_range_start, current_range_end);
     builder.push(current_range, token_type);
     return current_range_end;
@@ -310,16 +314,27 @@ function push_current_node(document, keys_to_highlight, builder, node, current_p
  * @param {string} path - Current path
  * @param {vscode.Position} lastPushedPosition - Start position of the range being processed
  */
-function push_node_tokens(document, keys_to_highlight, builder, node, path, lastPushedPosition) {
+function push_node_tokens(document, keys_to_highlight, builder, node, path, lastPushedPosition, ambient_ranges) {
     path = path.slice();
     if (node.parent_key) { // Arrays elements don't have parent_key, so path doesn't change which is exactly what is needed.
         path.push(node.parent_key);
-        lastPushedPosition = push_current_node(document, keys_to_highlight, builder, node, path, lastPushedPosition);
+        lastPushedPosition = push_current_node(document, keys_to_highlight, builder, node, path, lastPushedPosition, ambient_ranges);
     }
     for (let child of node.children) {
-        lastPushedPosition = push_node_tokens(document, keys_to_highlight, builder, child, path, lastPushedPosition);
+        lastPushedPosition = push_node_tokens(document, keys_to_highlight, builder, child, path, lastPushedPosition, ambient_ranges);
     }
     return lastPushedPosition;
+}
+
+
+function get_active_editor() {
+    var active_window = vscode.window;
+    if (!active_window)
+        return null;
+    var active_editor = active_window.activeTextEditor;
+    if (!active_editor)
+        return null;
+    return active_editor;
 }
 
 
@@ -334,6 +349,8 @@ class RainbowTokenProvider {
             return null;
         }
         let keys_to_highlight = get_keys_to_highlight(document);
+
+        let ambient_ranges = []; 
 
         const builder = new vscode.SemanticTokensBuilder(tokens_legend);
 
@@ -355,9 +372,17 @@ class RainbowTokenProvider {
         let lastPushedPosition = parsing_range.start;
         for (let record of records) {
             // TODO consider passing extracted lines array instead of document itself or consider not extracting lines in the first place.
-            lastPushedPosition = push_node_tokens(document, keys_to_highlight, builder, record, /*path=*/[], lastPushedPosition);
+            lastPushedPosition = push_node_tokens(document, keys_to_highlight, builder, record, /*path=*/[], lastPushedPosition, ambient_ranges);
         }
-        push_ambient_tokens_between_positions(document, ambient_token_type, lastPushedPosition, parsing_range.end, builder);
+        push_ambient_tokens_between_positions(document, ambient_token_type, lastPushedPosition, parsing_range.end, builder, ambient_ranges);
+
+        // In addition to using ambient semantic tokens to erase all default json highlighting we also use ambient decorations mechanism below.
+        // So in a way we have ambient color enforcement with some redundancy (because when we do decoration enforcement ambient tokens are not necessary and "should" be replaced with decoration color anyway).
+        // Another thing to note is that decorations have a different ambient color than semantic tokens.
+        // Decorations always overpower semantic tokens and even rainbow built-in bracket-level highlighting, so this just wipes out all non-rainbow colors.
+        // FIXME make this mechanism optional (togglable) via a flag (ON by default).
+        let active_editor = get_active_editor();
+        active_editor.setDecorations(wipeout_enforcer_ambient_decoration, ambient_ranges);
 
         return builder.build();
     }
@@ -850,16 +875,7 @@ async function activate(context) {
         console.error('Rainbow JSON: Failed to create output log channel');
     }
 
-    // TODO: enable this post-MVP. Or figure out if you can use decorations to hide the bracket colors.
-    // for (let language_id of ["json", "jsonl"]) {
-    //     let config = vscode.workspace.getConfiguration('editor', {languageId: language_id});
-    //     // Adjusting these settings as `configurationDefaults` in package.json doesn't work reliably, so we set it here dynamically.
-    //     // TODO consider adjusting on workspace level only instead.
-    //     let update_global_settings = true;
-    //     if (config.get('bracketPairColorization.enabled')) {
-    //         await config.update('bracketPairColorization.enabled', false, /*configurationTarget=*/update_global_settings, /*overrideInLanguage=*/true);
-    //     }
-    // }
+    wipeout_enforcer_ambient_decoration = vscode.window.createTextEditorDecorationType({ color: new vscode.ThemeColor('editor.foreground') });
 
     context.subscriptions.push(enable_disposable);
     context.subscriptions.push(disable_disposable);
