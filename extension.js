@@ -662,11 +662,17 @@ async function run_rbql_query(webview, input_path, backend_language, rbql_query,
             return;
         }
     } else {
-        // FIXME make sure it is not a web mode first, otherwise report an error.
-        if (orig_uri.scheme == 'file' && active_doc.isDirty) {
+        await send_report_to_webview(webview, 'Env error', 'Python backend is not supported yet');
+        return;
+        if (is_web_ext) {
+            await send_report_to_webview(webview, 'Env error', 'Unable to run: Python backend is not supported in web mode');
+            return;
+        }
+        if (rbql_context.input_document.isDirty) {
             await send_report_to_webview(webview, 'Env error', 'Unable to run: input file has unsaved changes');
             return;
         }
+        // FIXME check if we even have python available in the system first.
         // FIXME support python backend.
     }
 }
