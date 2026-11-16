@@ -51,7 +51,7 @@ var debug_log_output_channel = null;
 let extension_context = {
     autodetection_temporarily_disabled_for_rbql: false,
     dynamic_dialect_for_next_request: null,
-    logging_enabled: false,
+    logging_enabled: true, // FIXME make configurable in extension params
     logging_next_context_id: 1
 };
 
@@ -208,6 +208,7 @@ function get_keys_to_highlight(document) {
         return [];
     }
     if (!per_doc_reversed_keys_to_highlight.has(document.fileName)) {
+        let log_wrapper = new StackContextLogWrapper('autodetecting higlight keys');
         let config = vscode.workspace.getConfiguration('rainbow-json');
         let min_frequency = config.get('autohighlight_key_frequency', 2);
         let min_keys_count = config.get('autohighlight_min_keys_count', 2);
@@ -216,11 +217,13 @@ function get_keys_to_highlight(document) {
 
         let [lines, line_nums] = parse_document_range(vscode, document, new vscode.Range(0, 0, document.lineCount, 0));
         let frequency_stats = rainbow_utils.calculate_key_frequency_stats(lines, line_nums);
+        log_wrapper.log_doc_event(`number of different keys found: ${frequency_stats.length}`);
         frequency_stats = frequency_stats.filter(stat => stat.count >= min_frequency);
         if (frequency_stats.length < min_keys_count) {
             frequency_stats = [];
         }
         frequency_stats = frequency_stats.slice(0, max_keys_count);
+        log_wrapper.log_doc_event(`number of frequent keys found: ${frequency_stats.length}`);
         let keys_to_highlight = frequency_stats.map(stat => stat.path.slice().reverse());
         per_doc_reversed_keys_to_highlight.set(document.fileName, keys_to_highlight);
     }
@@ -853,6 +856,7 @@ async function activate(context) {
     });
     let rbql_cmd = vscode.commands.registerCommand('rainbow-json.RBQL', edit_rbql);
     let toggle_key_disposable = vscode.commands.registerCommand('rainbow-json.ToggleKeyHighlight', () => {
+        let log_wrapper = new StackContextLogWrapper('toggle key highlight');
         let editor = vscode.window.activeTextEditor;
         if (!editor) {
             vscode.window.showErrorMessage('No active editor');
@@ -865,6 +869,7 @@ async function activate(context) {
         }
         let position = editor.selection.active;
         let key_path = get_key_path_at_cursor(document, position);
+        log_wrapper.log_simple_event(`toggling highlight for key path ${key_path}`);
         if (!key_path || key_path.length === 0) {
             vscode.window.showErrorMessage('No JSON key found at cursor position');
             return;
