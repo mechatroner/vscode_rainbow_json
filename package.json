@@ -178,7 +178,14 @@
                     "type": "number",
                     "default": 5,
                     "maximum": 8,
+                    "order": 3,
                     "description": "Maximum number of keys to auto-highlight"
+                },
+                "rainbow-json.exclusive_rainbow_highlighting": {
+                    "type": "boolean",
+                    "default": true,
+                    "order": 4,
+                    "description": "This hides all other non-rainbow highlighting for the file including built-in bracket nesting level colorization"
                 }
             }
         }

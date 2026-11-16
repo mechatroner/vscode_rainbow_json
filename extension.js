@@ -11,13 +11,14 @@ const rainbow_utils = require('./rainbow_utils');
 const rbql_json = require('./rbql_core/rbql-js/rbql_json.js');
 const rbql = require('./rbql_core/rbql-js/rbql.js');
 
-/** @type {vscode.Disposable|null} */
 let rainbow_token_event = null;
 
 let per_doc_reversed_keys_to_highlight = new Map(); // Stores per-doc reversed (leaf->root instead of root->leaf) key paths to highlight.
 
 let client_html_template = null;
 let web_extension_uri = null;
+
+// FIXME figure out why array_like_object_variable_key_path_1.json is not getting autohighligthed.
 
 // Start with rainbow2 because rainbow1 has no color.
 const rainbow_token_types = [/*'rainbow1', */'rainbow2', 'rainbow3', 'rainbow10', 'rainbow8', 'rainbow5', 'rainbow6', 'rainbow9', 'rainbow7'/*, 'rainbow3'*/];
@@ -275,7 +276,6 @@ function push_ambient_tokens_between_positions(document, ambientTokenType, lastP
  * @param {string[]} keys_to_highlight - Array of paths like "foo->bar"
  * @param {vscode.SemanticTokensBuilder} builder
  * @param {json_parse.RainbowJsonNode} node
- * @param {string} path - Current path
  * @param {vscode.Position} lastPushedPosition
  */
 function push_current_node(document, keys_to_highlight, builder, node, current_path, lastPushedPosition, ambient_ranges) {
@@ -376,13 +376,16 @@ class RainbowTokenProvider {
         }
         push_ambient_tokens_between_positions(document, ambient_token_type, lastPushedPosition, parsing_range.end, builder, ambient_ranges);
 
-        // In addition to using ambient semantic tokens to erase all default json highlighting we also use ambient decorations mechanism below.
-        // So in a way we have ambient color enforcement with some redundancy (because when we do decoration enforcement ambient tokens are not necessary and "should" be replaced with decoration color anyway).
-        // Another thing to note is that decorations have a different ambient color than semantic tokens.
-        // Decorations always overpower semantic tokens and even rainbow built-in bracket-level highlighting, so this just wipes out all non-rainbow colors.
-        // FIXME make this mechanism optional (togglable) via a flag (ON by default).
-        let active_editor = get_active_editor();
-        active_editor.setDecorations(wipeout_enforcer_ambient_decoration, ambient_ranges);
+        let config = vscode.workspace.getConfiguration('rainbow-json');
+        let exclusive_rainbow_highlighting = config.get('exclusive_rainbow_highlighting', true);
+        if (exclusive_rainbow_highlighting) {
+            // In addition to using ambient semantic tokens to erase all default json highlighting we also use ambient decorations mechanism below.
+            // So in a way we have ambient color enforcement with some redundancy (because when we do decoration enforcement ambient tokens are not necessary and "should" be replaced with decoration color anyway).
+            // Another thing to note is that decorations have a different ambient color than semantic tokens.
+            // Decorations always overpower semantic tokens and even rainbow built-in bracket-level highlighting, so this just wipes out all non-rainbow colors.
+            let active_editor = get_active_editor();
+            active_editor.setDecorations(wipeout_enforcer_ambient_decoration, ambient_ranges);
+        }
 
         return builder.build();
     }
