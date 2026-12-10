@@ -1,24 +1,20 @@
 // Import the tokenize_line function
 const { tokenize_json_line, parse_json_objects, JsonTokenizerError, JsonSyntaxError, JsonIncompleteError } = require('./json_parse.js');
 const rainbow_utils = require('./rainbow_utils.js');
+const autodetect_json_dataset = require('./autodetect_json_dataset');
+const fs = require('fs');
+let num_json_tests_executed = 0;
 
-/**
- * @param {boolean} condition
- * @param {string} [message]
- * @throws {Error}
- */
+let debug_mode = false;
+
+
 function assert(condition, message) {
     if (!condition) {
         throw new Error(message ? `Assertion failed: ${message}` : 'Assertion failed');
     }
 }
 
-/**
- * @param {any} actual
- * @param {any} expected
- * @param {string} [message]
- * @throws {Error}
- */
+
 function assertEquals(actual, expected, message) {
     if (actual !== expected) {
         const baseMsg = `Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`;
@@ -26,12 +22,26 @@ function assertEquals(actual, expected, message) {
     }
 }
 
-/**
- * @param {function(): void} fn
- * @param {string} [message]
- * @param {function|null} [expectedErrorType=null]
- * @throws {Error}
- */
+function assertArraysAreEqual(a, b) {
+    if (a.length != b.length) {
+        let error_msg = `Arrays have different length: a.length = ${a.length}, b.length = ${b.length}\na: ${JSON.stringify(a)}\nb: ${JSON.stringify(b)}`;
+        throw new Error(error_msg);
+    }
+    for (var i = 0; i < a.length; i++) {
+        if (Array.isArray(a[i]) != Array.isArray(b[i])) {
+            let error_msg = `Subarray mismatch: a[${i}] is array: ${Array.isArray(a[i])}, b[${i}] is array: ${Array.isArray(b[i])}`;
+            throw new Error(error_msg);
+        }
+        if (Array.isArray(a[i])) {
+            assertArraysAreEqual(a[i], b[i]);
+        } else if (a[i] !== b[i]) {
+            let error_msg = `Array mismatch at ${i} a[i] = ${a[i]}, b[i] = ${b[i]}`;
+            throw new Error(error_msg);
+        }
+    }
+}
+
+
 function assertThrows(fn, message, expectedErrorType = null) {
     try {
         fn();
@@ -48,24 +58,15 @@ function assertThrows(fn, message, expectedErrorType = null) {
 }
 
 // Test registry
-/** @type {{id: number, name: string, fn: function(): void}[]} */
 const allTests = [];
-/** @type {number} */
 let testIdCounter = 1;
 
-/**
- * @param {string} name
- * @param {function(): void} fn
- */
+
 function test(name, fn) {
     const testId = testIdCounter++;
     allTests.push({ id: testId, name, fn });
 }
 
-/**
- * @param {number[]|null} [testIds=null]
- * @param {boolean} [rethrowOnFailure=false]
- */
 function runTests(testIds = null, rethrowOnFailure = false) {
     let testsToRun = allTests;
 
@@ -100,9 +101,6 @@ function runTests(testIds = null, rethrowOnFailure = false) {
     console.log(`\nResults: ${passCount} passed, ${failCount} failed, ${testsToRun.length} total`);
 }
 
-/**
- * @returns {void}
- */
 function listTests() {
     console.log('Available tests:\n');
     for (const { id, name } of allTests) {
@@ -113,6 +111,56 @@ function listTests() {
 
 // Define all tests
 console.log('Registering tests...\n');
+
+
+// Autodetect dataset tests.
+
+
+function get_default(obj, key, default_value) {
+    if (obj.hasOwnProperty(key))
+        return obj[key];
+    return default_value;
+}
+
+function process_test_case(test_case) {
+    let test_name = test_case['test_name'];
+    if (debug_mode) {
+        console.log("test_name:" + test_name);
+    }
+    let root = test_case['root'];
+    let expected_dataset_path = test_case['expected_dataset_path'];
+    let min_dataset_size = get_default(test_case, 'min_dataset_size', 10);
+    let [dataset_path, _dataset_size] = autodetect_json_dataset.autodetect_dataset(root, min_dataset_size);
+    if (expected_dataset_path === null) {
+        assertEquals(null, dataset_path);
+    } else {
+        assertArraysAreEqual(expected_dataset_path, dataset_path);
+    }
+    num_json_tests_executed++;
+}
+
+
+function test_json_scenarios() {
+    let tests_file_path = 'json_autodetect_unit_tests.json';
+    let tests = JSON.parse(fs.readFileSync(tests_file_path, 'utf8'));
+    let filtered_tests = tests.filter(t => get_default(t, 'skip_others', false));
+    if (filtered_tests.length) {
+        console.log('Using filtered tests');
+        tests = filtered_tests;
+    }
+    for (let test_case of tests) {
+        let flaky_repeat_count = get_default(test_case, 'flaky_repeat_count', 1);
+        for (let i = 0; i < flaky_repeat_count; i++) {
+            process_test_case(test_case);
+        }
+    }
+    console.log(`Number of json json tests executed: ${num_json_tests_executed}`)
+}
+
+test('Test Dataset Autodetection', () => {
+    test_json_scenarios();
+});
+
 
 // Tokenize tests
 test('Empty string returns empty array', () => {
