@@ -122,6 +122,7 @@ function handle_array(root, min_dataset_size) {
 
 
 function autodetect_dataset(root, min_dataset_size) { // Returns (dataset_path, dataset_size) pair.
+    // FIXME another heuristic we can use (optional parameter) - relation of number of entries inside of dataset to the number of entries outside - inside should be more otherwise we have a config-like object with a few repeatable elements
     // Autodetection algorithm is best effort but it is guaranteed to be deterministic.
     if (is_primitive(root)) {
         return [null, -1];
