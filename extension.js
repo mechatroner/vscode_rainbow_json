@@ -10,6 +10,7 @@ const json_parse = require('./json_parse');
 const rainbow_utils = require('./rainbow_utils');
 const rbql_json = require('./rbql_core/rbql-js/rbql_json.js');
 const rbql = require('./rbql_core/rbql-js/rbql.js');
+const autodetect_json_dataset = require('./autodetect_json_dataset');
 
 let rainbow_token_event = null;
 
@@ -349,6 +350,7 @@ class RainbowTokenProvider {
     async provideDocumentRangeSemanticTokens(document, range, _token) {
         // TODO re-evaluate error-handling strategy to make sure it is sensible.
         if (document.languageId != "json" && document.languageId != "jsonl") {
+            // FIXME we can also run autodetection similar to csv version for files without .json extension - VSCode typically doesn't run autodetection while it is trivial to implement - just start by looking at leading { or [.
             return null;
         }
         let keys_to_highlight = get_keys_to_highlight(document);
@@ -703,7 +705,6 @@ async function run_rbql_query(webview, input_path, backend_language, rbql_query,
             await send_report_to_webview(webview, 'Env error', 'Unable to run: input file has unsaved changes');
             return;
         }
-        // FIXME check if we even have python available in the system first.
         // FIXME support python backend.
     }
 }
@@ -840,6 +841,94 @@ async function edit_rbql(integration_test_options=null) {
     rbql_preview_panel.webview.onDidReceiveMessage(function(message) { handle_rbql_client_message(rbql_preview_panel.webview, message, integration_test_options); });
 }
 
+function is_eligible_scheme(vscode_doc)  {
+    // Make sure that the the doc has a valid scheme.
+    // We don't want to handle virtual docs and docs created by other extensions, see https://code.visualstudio.com/api/extension-guides/virtual-documents#events-and-visibility and https://github.com/mechatroner/vscode_rainbow_csv/issues/123
+    // VScode also opens pairing virtual `.git` documents for git-controlled files that we also want to skip, see https://github.com/microsoft/vscode/issues/22561.
+    // "vscode-test-web" scheme is used for browser unit tests.
+    return vscode_doc && vscode_doc.uri && ['file', 'untitled', 'vscode-test-web'].indexOf(vscode_doc.uri.scheme) != -1;
+}
+
+
+function is_eligible_doc(vscode_doc) {
+    // For new untitled scratch documents `fileName` would be "Untitled-1", "Untitled-2", etc, so we won't enter this branch.
+    return vscode_doc && vscode_doc.uri && vscode_doc.fileName && is_eligible_scheme(vscode_doc);
+}
+
+
+async function try_autodetect_and_set_json_filetype(vscode, config, extension_context, active_doc, logging_context_id=null) {
+    // VSCode to some extent is capable of "remembering" doc id in the previous invocation, at least when used in debug mode.
+
+    // VSCode may (and will?) forget documentId of a document "A" if document "B" is opened in the tab where "A" was (double VS single click in file browser panel).
+    // see https://code.visualstudio.com/docs/getstarted/userinterface#_preview-mode
+    let log_wrapper = new StackContextLogWrapper('autodetection', logging_context_id);
+    log_wrapper.log_doc_event('starting...', active_doc);
+
+    // FIXME this should only autodetect json or not. Actually we might not even need to "set" json filetype, we can still highlight plaintext files too, provided that we detected a dataset inside a json object or a json stream.
+}
+
+
+function autodetect_dataset(doc_text) {
+    // FIXME implement this
+    let single_object_root = null;
+    let single_object = true;
+    let min_dataset_size = 10; // FIXME read from settings
+    // FIXME another heuristic we can use - number of entries inside of dataset to the number of entries outside - inside should be more otherwise we have a config-like object with a few repeatable elements
+    try {
+        let single_object_root = JSON.parse(doc_text);
+    } catch (e) {
+        single_object = false;
+    }
+    if (single_object) {
+        let [dataset_path, _dataset_size] = autodetect_json_dataset.autodetect_dataset(single_object_root, min_dataset_size);
+        let dataset_records = single_object_root;
+        for (let part of dataset_path) {
+            dataset_records = dataset_records[part];
+        }
+        assert(Array.isArray(dataset_records));
+        return [/*is_single_object=*/true, dataset_path, dataset_records];
+    }
+    let records = parse_json_string_as_stream(doc_text);
+    return [/*is_single_object=*/false, null, records];
+}
+
+
+async function handle_doc_open(vscode_doc) {
+    let log_wrapper = new StackContextLogWrapper('handle_doc_open');
+    log_wrapper.log_doc_event('opening doc', vscode_doc);
+
+    if (!is_eligible_doc(vscode_doc)) {
+        log_wrapper.log_simple_event('abort: ineligible doc');
+        return;
+    }
+
+    // VSCode supports jsonl and displays it as "JSON Lines". It also apparently supports "jsonc" - json with comments.
+    // Note: jsonl apparently works fine with json streams i.e. with objects spanning multiple lines i.e. pretty-printed json lines.
+    // TODO support jsonc somehow.
+    let eligible = false;
+    if (vscode_doc.languageId == 'json' || vscode_doc.languageId == 'jsonl' || vscode_doc.languageId == 'plaintext') {
+        eligible = true;
+        let doc_text = vscode_doc.getText();
+        try {
+            let [is_single_object, dataset_path, dataset_records] = autodetect_dataset(doc_text);
+        } catch (e) {
+            log_wrapper.log_simple_event(`abort: failed to parse document: ${e}`);
+            // FIXME mark as uneligible to prevent double-parsing
+            return;
+        }
+        // FIXME now the main goal here is to figure out if the current doc is highlightable
+    }
+    if (!eligible) {
+        log_wrapper.log_simple_event(`abort: ineligible language id: ${vscode_doc.languageId}`);
+        return;
+    }
+    // Step 1 - autodetect json or not, we won't change the filetype because it is actually better to keep it plaintext since it doesn't interfere with rainbow highlighting!
+    let is_json = await try_autodetect_and_set_json_filetype(vscode, vscode.workspace.getConfiguration('rainbow-json'), extension_context, vscode_doc, log_wrapper.context_id);
+
+    // Step 2 - autodetect dataset location (this is non-trivial only for single-object files).
+
+    log_wrapper.log_simple_event('finishing');
+}
 
 
 async function activate(context) {
@@ -884,11 +973,13 @@ async function activate(context) {
     }
 
     wipeout_enforcer_ambient_decoration = vscode.window.createTextEditorDecorationType({ color: new vscode.ThemeColor('editor.foreground') });
+    let doc_open_event = vscode.workspace.onDidOpenTextDocument(handle_doc_open);
 
     context.subscriptions.push(enable_disposable);
     context.subscriptions.push(disable_disposable);
     context.subscriptions.push(toggle_key_disposable);
     context.subscriptions.push(rbql_cmd);
+    context.subscriptions.push(doc_open_event);
 }
 
 function deactivate() {}
