@@ -15,8 +15,8 @@
 // A subarray can't be a dataset.
 // The array must be 2 dimensional i.e. array with primitive elements doesn't count.
 // If the array has array elements - they must all be of the same length. (This might be optional actually - in csv we allow variable-length rows although not for autodetection!)
-// Number of different attrs must be at least 2.
-// On tie - two or more non-nested arrays - select one that maximizes the expression: Min(10, num_common_attrs) * num_entries.
+// Number of different attrs must be at least 2 (each appearing at least min_dataset_size times).
+// More than 50% of all leaf entries/keys in the JSON document must be inside the dataset (which also guarantees at most one candidate dataset exists).
 //
 
 function is_primitive(target) {
@@ -44,19 +44,43 @@ function collect_key_paths(object_root) {
 }
 
 
-const max_row_size_dataset_weight_multiplier = 7; // Since we can't highlight and query very wide dataset efficiently (e.g. datasets of ml features or embeddings) we limit the width multiplier factor.
+function count_entries(node) {
+    if (is_primitive(node)) {
+        return 1;
+    }
+    if (Array.isArray(node)) {
+        if (node.length === 0) {
+            return 1;
+        }
+        let total = 0;
+        for (let child of node) {
+            total += count_entries(child);
+        }
+        return total;
+    }
+    let values = Object.values(node);
+    if (values.length === 0) {
+        return 1;
+    }
+    let total = 0;
+    for (let val of values) {
+        total += count_entries(val);
+    }
+    return total;
+}
 
-function handle_array(root, min_dataset_size) {
+
+function is_valid_dataset_array(root, min_dataset_size, min_keys_count=2) {
     let two_dim_array_row_length = 0;
     let key_frequency_stats = null;
     let first = true;
     if (root.length < min_dataset_size) {
         // For CSV we also don't autodetect datasets (without explicit .csv extension) if they are too small.
-        return [null, -1];
+        return false;
     }
     for (let child of root) {
         if (is_primitive(child)) {
-            return [null, -1]; // Dataset root array must be 2 dimensional i.e. it can't have primitive elements.
+            return false; // Dataset root array must be 2 dimensional i.e. it can't have primitive elements.
         }
         if (first) {
             if (Array.isArray(child)) {
@@ -69,17 +93,17 @@ function handle_array(root, min_dataset_size) {
         if (two_dim_array_row_length) {
             if (!Array.isArray(child)) {
                 // We don't allow mixed-row datasets for autodetection i.e. rows must be all arrays or all objects.
-                return [null, -1];
+                return false;
             }
             if (child.length != two_dim_array_row_length) {
                 // Subarrays must be all of the same length (for the purpose of autodetection).
-                return [null, -1];
+                return false;
             }
         }
         if (key_frequency_stats !== null) {
             if (Array.isArray(child)) {
                 // We don't allow mixed-row datasets for autodetection i.e. rows must be all arrays or all objects.
-                return [null, -1];
+                return false;
             }
             let key_paths = collect_key_paths(child);
             for (let kp of key_paths) {
@@ -90,57 +114,55 @@ function handle_array(root, min_dataset_size) {
         }
     }
     if (two_dim_array_row_length > 1) {
-        // We are not intrested in single-element array case because it is trivial essentially 1-d and also non-highlightable.
-        // What if we have a 2d array of objects? Do we highlight the whole object with the same color? I guess so, but for RBQL it doesn't matter.
-        let dataset_weight = root.length * Math.min(two_dim_array_row_length, max_row_size_dataset_weight_multiplier);
-        return [[], dataset_weight];
+        // We are not interested in single-element array case because it is trivial essentially 1-d and also non-highlightable.
+        return true;
     }
     if (key_frequency_stats !== null) {
-        let kv_pairs = Array.from(key_frequency_stats);
-        if (kv_pairs.length <= 1) {
-            // We are not intrested in single-attribute case because it is trivial essentially 1-d and also non-highlightable.
-            return [null, -1];
-        }
-        kv_pairs.sort((a, b) => b[1] - a[1]);
-        let dataset_weight = 0;
-        // If we have a single very frequent element e.g. 1000x repeat it should only contribute as much as the second most frequent.
-        // This logic could be slightly wrong but it is practical.
-        kv_pairs[0][1] = kv_pairs[1][1];
-        for (let kv_pair of kv_pairs) {
-            if (kv_pair[1] < min_dataset_size) {
-                break;
+        let frequent_keys_count = 0;
+        for (let freq of key_frequency_stats.values()) {
+            if (freq >= min_dataset_size) {
+                frequent_keys_count += 1;
             }
-            dataset_weight += kv_pair[1];
         }
-        if (!dataset_weight) {
-            return [null, -1];
-        }
-        return [[], dataset_weight];
+        // We are not interested in single-attribute case because it is trivial essentially 1-d and also non-highlightable.
+        return frequent_keys_count >= min_keys_count;
     }
-    return [null, -1]; // Should never happen
+    return false;
 }
 
 
-function autodetect_dataset(root, min_dataset_size) { // Returns (dataset_path, dataset_size) pair.
-    // FIXME another heuristic we can use (optional parameter) - relation of number of entries inside of dataset to the number of entries outside - inside should be more otherwise we have a config-like object with a few repeatable elements
-    // Autodetection algorithm is best effort but it is guaranteed to be deterministic.
+function autodetect_dataset(root, min_dataset_size, min_keys_count=2) { // Returns dataset_path (string[]) or null.
+    // Autodetection algorithm is best effort and guaranteed to be deterministic.
+    // Because we require > 50% of all entries to be inside the dataset, at most one child at each level can qualify.
     if (is_primitive(root)) {
-        return [null, -1];
-    } else if (Array.isArray(root)) {
-        return handle_array(root, min_dataset_size);
+        return null;
     }
-    let best_path = null;
-    let best_size = -1;
-    for (let [key, val] of Object.entries(root)) {
-        let [current_path, current_size] = autodetect_dataset(val, min_dataset_size);
-        if (current_size <= best_size) {
-            // Object.entries() order is guaranteed to be deterministic so we don't bother with optimization on what happens if 2 datasets have exactly equal weights.
-            continue;
+    if (Array.isArray(root)) {
+        return is_valid_dataset_array(root, min_dataset_size, min_keys_count) ? [] : null;
+    }
+    let total_entries = count_entries(root);
+    let majority_val = root;
+    let path = [];
+    // Descend following majority route until we find the first array element.
+    while (!is_primitive(majority_val) && !Array.isArray(majority_val)) {
+        let majority_key = null;
+        for (let [key, val] of Object.entries(majority_val)) {
+            if (count_entries(val) * 2 > total_entries) {
+                // We always descend following the majority key route which is guaranteed to be unique (becaus it is majority so all others are minority routes).
+                majority_key = key;
+                majority_val = val;
+                break;
+            }
         }
-        best_path = [key].concat(current_path);
-        best_size = current_size;
+        if (majority_key === null) {
+            return null;
+        }
+        path.push(majority_key);
     }
-    return [best_path, best_size];
+    if (Array.isArray(majority_val) && is_valid_dataset_array(majority_val, min_dataset_size, min_keys_count)) {
+        return path;
+    }
+    return null;
 }
 
 function calculate_dataset_key_frequency_stats(dataset_records) {

@@ -93,7 +93,7 @@
         "expected_dataset_path": ["second"]
     },
     {
-        "test_name": "two datasets - second still wins because we discount the highest frequency to the second highest",
+        "test_name": "two datasets - first wins because it has > 50% of all keys and meets dataset conditions",
         "root": {
             "first": [
                 {"foo": 1, "bar": 2},
@@ -113,7 +113,7 @@
             ]
         },
         "min_dataset_size": 2,
-        "expected_dataset_path": ["second"]
+        "expected_dataset_path": ["first"]
     },
     {
         "test_name": "two datasets - second wins due to hierarchical keys collection",
@@ -221,6 +221,89 @@
             ]
         },
         "min_dataset_size": 3,
+        "expected_dataset_path": null
+    },
+    {
+        "test_name": "two equal datasets (50% each) - skip",
+        "root": {
+            "first": [
+                {"foo": 1, "bar": 2},
+                {"foo": 3, "bar": 5}
+            ],
+            "second": [
+                {"foo": 1, "bar": 2},
+                {"foo": 3, "bar": 5}
+            ]
+        },
+        "min_dataset_size": 2,
+        "expected_dataset_path": null
+    },
+    {
+        "test_name": "three datasets with no > 50% majority - skip",
+        "root": {
+            "first": [
+                {"foo": 1, "bar": 2},
+                {"foo": 3, "bar": 5},
+                {"foo": 6, "bar": 7}
+            ],
+            "second": [
+                {"foo": 1, "bar": 2},
+                {"foo": 3, "bar": 5}
+            ],
+            "third": [
+                {"foo": 1, "bar": 2},
+                {"foo": 3, "bar": 5}
+            ]
+        },
+        "min_dataset_size": 2,
+        "expected_dataset_path": null
+    },
+    {
+        "test_name": "config object with dataset at exactly 50% - skip",
+        "root": {
+            "meta": {"a": 1, "b": 2, "c": 3, "d": 4},
+            "foobar_ds": [
+                {"foo": 1, "bar": 2},
+                {"foo": 3, "bar": 5}
+            ]
+        },
+        "min_dataset_size": 2,
+        "expected_dataset_path": null
+    },
+    {
+        "test_name": "config object with dataset below 50% - skip",
+        "root": {
+            "meta": {"a": 1, "b": 2, "c": 3, "d": 4, "e": 5},
+            "foobar_ds": [
+                {"foo": 1, "bar": 2},
+                {"foo": 3, "bar": 5}
+            ]
+        },
+        "min_dataset_size": 2,
+        "expected_dataset_path": null
+    },
+    {
+        "test_name": "config object with dataset above 50%",
+        "root": {
+            "meta": {"a": 1, "b": 2, "c": 3},
+            "foobar_ds": [
+                {"foo": 1, "bar": 2},
+                {"foo": 3, "bar": 5}
+            ]
+        },
+        "min_dataset_size": 2,
+        "expected_dataset_path": ["foobar_ds"]
+    },
+    {
+        "test_name": "invalid majority array with smaller valid dataset - skip",
+        "root": {
+            "big_primitives": [1, 2, 3, 4, 5, 6, 7, 8],
+            "small_ds": [
+                {"foo": 1, "bar": 2},
+                {"foo": 3, "bar": 5}
+            ]
+        },
+        "min_dataset_size": 2,
         "expected_dataset_path": null
     }
 ]

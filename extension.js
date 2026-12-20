@@ -845,17 +845,16 @@ function is_eligible_doc(vscode_doc) {
 }
 
 
-function autodetect_dataset(doc_text, min_dataset_size) {
+function autodetect_dataset(doc_text, min_dataset_size, min_keys_count=2) {
     let single_object_root = null;
     let single_object = true;
-    // FIXME another heuristic we can use - number of entries inside of dataset to the number of entries outside - inside should be more otherwise we have a config-like object with a few repeatable elements
     try {
         single_object_root = JSON.parse(doc_text);
     } catch (e) {
         single_object = false;
     }
     if (single_object) {
-        let [dataset_path, _dataset_size] = autodetect_json_dataset.autodetect_dataset(single_object_root, min_dataset_size);
+        let dataset_path = autodetect_json_dataset.autodetect_dataset(single_object_root, min_dataset_size, min_keys_count);
         if (dataset_path === null) {
             return [/*is_single_object=*/true, null, null];
         }
@@ -867,7 +866,7 @@ function autodetect_dataset(doc_text, min_dataset_size) {
         return [/*is_single_object=*/true, dataset_path, dataset_records];
     }
     let records = parse_json_string_as_stream(doc_text);
-    let [dataset_path, _dataset_size] = autodetect_json_dataset.autodetect_dataset(records, min_dataset_size);
+    let dataset_path = autodetect_json_dataset.autodetect_dataset(records, min_dataset_size, min_keys_count);
     if (dataset_path === null) {
         return [/*is_single_object=*/false, null, null];
     }
@@ -908,7 +907,7 @@ function autodetect_and_cache_highlight_keys(document, logging_context_id=null) 
     let dataset_path = null;
     let dataset_records = null;
     try {
-        [is_single_object, dataset_path, dataset_records] = autodetect_dataset(doc_text, min_dataset_size);
+        [is_single_object, dataset_path, dataset_records] = autodetect_dataset(doc_text, min_dataset_size, min_keys_count);
     } catch (e) {
         log_wrapper.log_doc_event(`abort: failed to parse document: ${e}`, document);
         per_doc_reversed_keys_to_highlight.set(document.fileName, []);

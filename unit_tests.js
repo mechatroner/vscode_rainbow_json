@@ -130,7 +130,7 @@ function process_test_case(test_case) {
     let root = test_case['root'];
     let expected_dataset_path = test_case['expected_dataset_path'];
     let min_dataset_size = get_default(test_case, 'min_dataset_size', 10);
-    let [dataset_path, _dataset_size] = autodetect_json_dataset.autodetect_dataset(root, min_dataset_size);
+    let dataset_path = autodetect_json_dataset.autodetect_dataset(root, min_dataset_size);
     if (expected_dataset_path === null) {
         assertEquals(null, dataset_path);
     } else {
@@ -231,7 +231,7 @@ test('Autodetect dataset + top keys excludes keys outside the detected dataset',
             { id: 3, name: 'Carol', score: 30 }
         ]
     };
-    const [dataset_path, _dataset_size] = autodetect_json_dataset.autodetect_dataset(root, 2);
+    const dataset_path = autodetect_json_dataset.autodetect_dataset(root, 2);
     assertArraysAreEqual(dataset_path, ['records']);
     let dataset_records = root;
     for (let part of dataset_path) {
@@ -242,6 +242,12 @@ test('Autodetect dataset + top keys excludes keys outside the detected dataset',
     assertArraysAreEqual(top_keys[0], ['id']);
     assertArraysAreEqual(top_keys[1], ['name']);
     assertArraysAreEqual(top_keys[2], ['score']);
+});
+
+test('Autodetect dataset rejects config-like package.json', () => {
+    const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+    const dataset_path = autodetect_json_dataset.autodetect_dataset(pkg, 2);
+    assertEquals(dataset_path, null);
 });
 
 
