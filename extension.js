@@ -621,10 +621,10 @@ async function rbql_query_web(query_text, input_document, unwrap_input, wrap_out
     let join_tables_registry = null;
     let output_stream = new PseudoWritable();
     let input_stream = stream.Readable.from([input_document.getText()]);
-    let input_iterator = new rbql_json.JsonIterator(input_stream, unwrap_input, /*encoding=*/null);
+    let input_iterator = new rbql_json.StreamingJsonIterator(input_stream, unwrap_input);
     let close_output_on_finish = false;
     let pretty_indent = pretty_print ? 4 : null;
-    let output_writer = new rbql_json.JsonWriter(output_stream, close_output_on_finish, 'utf-8', '\n', pretty_indent, wrap_output);
+    let output_writer = new rbql_json.JsonWriter(output_stream, close_output_on_finish, '\n', pretty_indent, wrap_output);
     await rbql.query(query_text, input_iterator, output_writer, output_warnings, join_tables_registry, user_init_code);
     return output_stream.get_text();
 }
