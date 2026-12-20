@@ -161,6 +161,89 @@ test('Test Dataset Autodetection', () => {
     test_json_scenarios();
 });
 
+test('Dataset key frequency stats counts keys and sorts by frequency then first-seen order', () => {
+    const records = [
+        { a: 1, b: 2, c: 3 },
+        { b: 4, c: 5 },
+        { b: 6, d: 7 }
+    ];
+    const stats = autodetect_json_dataset.calculate_dataset_key_frequency_stats(records);
+    assertEquals(stats.length, 4);
+    assertArraysAreEqual(stats[0].path, ['b']);
+    assertEquals(stats[0].count, 3);
+    assertArraysAreEqual(stats[1].path, ['c']);
+    assertEquals(stats[1].count, 2);
+    assertArraysAreEqual(stats[2].path, ['a']);
+    assertEquals(stats[2].count, 1);
+    assertArraysAreEqual(stats[3].path, ['d']);
+    assertEquals(stats[3].count, 1);
+});
+
+test('Dataset key frequency stats collects nested leaf paths and treats arrays as single keys', () => {
+    const records = [
+        { id: 1, user: { name: 'Alice', city: 'NYC' }, tags: ['a', 'b'] },
+        { id: 2, user: { name: 'Bob', city: 'LA' }, tags: ['c'] }
+    ];
+    const stats = autodetect_json_dataset.calculate_dataset_key_frequency_stats(records);
+    assertEquals(stats.length, 4);
+    assertArraysAreEqual(stats[0].path, ['id']);
+    assertArraysAreEqual(stats[1].path, ['user', 'name']);
+    assertArraysAreEqual(stats[2].path, ['user', 'city']);
+    assertArraysAreEqual(stats[3].path, ['tags']);
+    assertEquals(stats[0].count, 2);
+});
+
+test('Dataset key frequency stats ignores non-object records such as 2D arrays', () => {
+    const records = [[1, 2], [3, 4]];
+    const stats = autodetect_json_dataset.calculate_dataset_key_frequency_stats(records);
+    assertEquals(stats.length, 0);
+});
+
+test('Top keys to highlight respects min_frequency, min_keys_count, and max_keys_count', () => {
+    const records = [
+        { k1: 1, k2: 2, k3: 3, k4: 4, rare: 5 },
+        { k1: 1, k2: 2, k3: 3, k4: 4 },
+        { k2: 2, k3: 3 }
+    ];
+    const top2 = autodetect_json_dataset.get_top_keys_to_highlight(records, 2, 2, 2);
+    assertEquals(top2.length, 2);
+    assertArraysAreEqual(top2[0], ['k2']);
+    assertArraysAreEqual(top2[1], ['k3']);
+
+    const tooFewKeys = autodetect_json_dataset.get_top_keys_to_highlight(records, 3, 3, 5);
+    assertEquals(tooFewKeys.length, 0);
+
+    const allFrequent = autodetect_json_dataset.get_top_keys_to_highlight(records, 2, 2, 5);
+    assertEquals(allFrequent.length, 4);
+    assertArraysAreEqual(allFrequent[0], ['k2']);
+    assertArraysAreEqual(allFrequent[1], ['k3']);
+    assertArraysAreEqual(allFrequent[2], ['k1']);
+    assertArraysAreEqual(allFrequent[3], ['k4']);
+});
+
+test('Autodetect dataset + top keys excludes keys outside the detected dataset', () => {
+    const root = {
+        meta: { version: 1, title: 'x', extra: { a: 1, b: 2 } },
+        other_small: [{ outer_k1: 1, outer_k2: 2 }],
+        records: [
+            { id: 1, name: 'Alice', score: 10 },
+            { id: 2, name: 'Bob', score: 20 },
+            { id: 3, name: 'Carol', score: 30 }
+        ]
+    };
+    const [dataset_path, _dataset_size] = autodetect_json_dataset.autodetect_dataset(root, 2);
+    assertArraysAreEqual(dataset_path, ['records']);
+    let dataset_records = root;
+    for (let part of dataset_path) {
+        dataset_records = dataset_records[part];
+    }
+    const top_keys = autodetect_json_dataset.get_top_keys_to_highlight(dataset_records, 2, 2, 5);
+    assertEquals(top_keys.length, 3);
+    assertArraysAreEqual(top_keys[0], ['id']);
+    assertArraysAreEqual(top_keys[1], ['name']);
+    assertArraysAreEqual(top_keys[2], ['score']);
+});
+
 
 // Tokenize tests
 test('Empty string returns empty array', () => {

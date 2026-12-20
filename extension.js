@@ -204,29 +204,17 @@ function parse_document_range(vscode, doc, range) {
 }
 
 
+function is_supported_language(language_id) {
+    return language_id == 'json' || language_id == 'jsonl' || language_id == 'plaintext';
+}
+
+
 function get_keys_to_highlight(document) {
     if (!document.fileName) {
         return [];
     }
     if (!per_doc_reversed_keys_to_highlight.has(document.fileName)) {
-        let log_wrapper = new StackContextLogWrapper('autodetecting higlight keys');
-        let config = vscode.workspace.getConfiguration('rainbow-json');
-        let min_frequency = config.get('autohighlight_key_frequency', 2);
-        let min_keys_count = config.get('autohighlight_min_keys_count', 2);
-        let max_keys_count = config.get('autohighlight_max_keys_count', 5);
-        max_keys_count = Math.min(max_keys_count, rainbow_token_types.length);
-
-        let [lines, line_nums] = parse_document_range(vscode, document, new vscode.Range(0, 0, document.lineCount, 0));
-        let frequency_stats = rainbow_utils.calculate_key_frequency_stats(lines, line_nums);
-        log_wrapper.log_doc_event(`number of different keys found: ${frequency_stats.length}`);
-        frequency_stats = frequency_stats.filter(stat => stat.count >= min_frequency);
-        if (frequency_stats.length < min_keys_count) {
-            frequency_stats = [];
-        }
-        frequency_stats = frequency_stats.slice(0, max_keys_count);
-        log_wrapper.log_doc_event(`number of frequent keys found: ${frequency_stats.length}`);
-        let keys_to_highlight = frequency_stats.map(stat => stat.path.slice().reverse());
-        per_doc_reversed_keys_to_highlight.set(document.fileName, keys_to_highlight);
+        autodetect_and_cache_highlight_keys(document);
     }
     let keys_to_highlight = per_doc_reversed_keys_to_highlight.get(document.fileName);
     if (!keys_to_highlight || !keys_to_highlight.length) {
@@ -349,13 +337,12 @@ class RainbowTokenProvider {
 
     async provideDocumentRangeSemanticTokens(document, range, _token) {
         // TODO re-evaluate error-handling strategy to make sure it is sensible.
-        if (document.languageId != "json" && document.languageId != "jsonl") {
-            // FIXME we can also run autodetection similar to csv version for files without .json extension - VSCode typically doesn't run autodetection while it is trivial to implement - just start by looking at leading { or [.
+        if (!is_supported_language(document.languageId)) {
             return null;
         }
         let keys_to_highlight = get_keys_to_highlight(document);
 
-        let ambient_ranges = []; 
+        let ambient_ranges = [];
 
         const builder = new vscode.SemanticTokensBuilder(tokens_legend);
 
@@ -389,7 +376,9 @@ class RainbowTokenProvider {
             // Another thing to note is that decorations have a different ambient color than semantic tokens.
             // Decorations always overpower semantic tokens and even rainbow built-in bracket-level highlighting, so this just wipes out all non-rainbow colors.
             let active_editor = get_active_editor();
-            active_editor.setDecorations(wipeout_enforcer_ambient_decoration, ambient_ranges);
+            if (active_editor && active_editor.document === document && wipeout_enforcer_ambient_decoration) {
+                active_editor.setDecorations(wipeout_enforcer_ambient_decoration, ambient_ranges);
+            }
         }
 
         return builder.build();
@@ -406,7 +395,7 @@ function enable_dynamic_semantic_tokenization() {
         rainbow_token_event.dispose();
     }
     // TODO handle jsonc - needs parser adjustment. Also add jsonc to "configurationDefaults":"editor.semanticHighlighting.enabled" list.
-    let document_selector = [{ language: "json" }, { language: "jsonl" }];
+    let document_selector = [{ language: "json" }, { language: "jsonl" }, { language: "plaintext" }];
     rainbow_token_event = vscode.languages.registerDocumentRangeSemanticTokensProvider(document_selector, token_provider, tokens_legend);
     console.log('Dynamic semantic tokenization enabled');
 }
@@ -856,31 +845,20 @@ function is_eligible_doc(vscode_doc) {
 }
 
 
-async function try_autodetect_and_set_json_filetype(vscode, config, extension_context, active_doc, logging_context_id=null) {
-    // VSCode to some extent is capable of "remembering" doc id in the previous invocation, at least when used in debug mode.
-
-    // VSCode may (and will?) forget documentId of a document "A" if document "B" is opened in the tab where "A" was (double VS single click in file browser panel).
-    // see https://code.visualstudio.com/docs/getstarted/userinterface#_preview-mode
-    let log_wrapper = new StackContextLogWrapper('autodetection', logging_context_id);
-    log_wrapper.log_doc_event('starting...', active_doc);
-
-    // FIXME this should only autodetect json or not. Actually we might not even need to "set" json filetype, we can still highlight plaintext files too, provided that we detected a dataset inside a json object or a json stream.
-}
-
-
-function autodetect_dataset(doc_text) {
-    // FIXME implement this
+function autodetect_dataset(doc_text, min_dataset_size) {
     let single_object_root = null;
     let single_object = true;
-    let min_dataset_size = 10; // FIXME read from settings
     // FIXME another heuristic we can use - number of entries inside of dataset to the number of entries outside - inside should be more otherwise we have a config-like object with a few repeatable elements
     try {
-        let single_object_root = JSON.parse(doc_text);
+        single_object_root = JSON.parse(doc_text);
     } catch (e) {
         single_object = false;
     }
     if (single_object) {
         let [dataset_path, _dataset_size] = autodetect_json_dataset.autodetect_dataset(single_object_root, min_dataset_size);
+        if (dataset_path === null) {
+            return [/*is_single_object=*/true, null, null];
+        }
         let dataset_records = single_object_root;
         for (let part of dataset_path) {
             dataset_records = dataset_records[part];
@@ -889,7 +867,66 @@ function autodetect_dataset(doc_text) {
         return [/*is_single_object=*/true, dataset_path, dataset_records];
     }
     let records = parse_json_string_as_stream(doc_text);
+    let [dataset_path, _dataset_size] = autodetect_json_dataset.autodetect_dataset(records, min_dataset_size);
+    if (dataset_path === null) {
+        return [/*is_single_object=*/false, null, null];
+    }
     return [/*is_single_object=*/false, null, records];
+}
+
+
+function build_reversed_quoted_key_path(dataset_path, key_path) {
+    let full_path = dataset_path ? dataset_path.concat(key_path) : key_path;
+    let quoted_path = [];
+    for (let part of full_path) {
+        quoted_path.push(JSON.stringify(part));
+    }
+    return quoted_path.reverse();
+}
+
+
+function autodetect_and_cache_highlight_keys(document, logging_context_id=null) {
+    let log_wrapper = new StackContextLogWrapper('autodetecting highlight keys', logging_context_id);
+    if (!is_eligible_doc(document)) {
+        log_wrapper.log_simple_event('abort: ineligible doc');
+        return;
+    }
+    if (!is_supported_language(document.languageId)) {
+        log_wrapper.log_simple_event(`abort: ineligible language id: ${document.languageId}`);
+        return;
+    }
+
+    let config = vscode.workspace.getConfiguration('rainbow-json');
+    let min_frequency = config.get('autohighlight_key_frequency', 2);
+    let min_keys_count = config.get('autohighlight_min_keys_count', 2);
+    let max_keys_count = config.get('autohighlight_max_keys_count', 5);
+    max_keys_count = Math.min(max_keys_count, rainbow_token_types.length);
+    let min_dataset_size = min_frequency;
+
+    let doc_text = document.getText();
+    let is_single_object = false;
+    let dataset_path = null;
+    let dataset_records = null;
+    try {
+        [is_single_object, dataset_path, dataset_records] = autodetect_dataset(doc_text, min_dataset_size);
+    } catch (e) {
+        log_wrapper.log_doc_event(`abort: failed to parse document: ${e}`, document);
+        per_doc_reversed_keys_to_highlight.set(document.fileName, []);
+        return;
+    }
+
+    if (!dataset_records) {
+        log_wrapper.log_doc_event('no json dataset detected', document);
+        per_doc_reversed_keys_to_highlight.set(document.fileName, []);
+        return;
+    }
+
+    log_wrapper.log_doc_event(`dataset detected: is_single_object=${is_single_object}, dataset_path=${JSON.stringify(dataset_path)}, num_records=${dataset_records.length}`, document);
+    let top_key_paths = autodetect_json_dataset.get_top_keys_to_highlight(dataset_records, min_frequency, min_keys_count, max_keys_count);
+    log_wrapper.log_doc_event(`number of frequent keys found in dataset: ${top_key_paths.length}`, document);
+
+    let keys_to_highlight = top_key_paths.map(build_reversed_quoted_key_path.bind(null, dataset_path));
+    per_doc_reversed_keys_to_highlight.set(document.fileName, keys_to_highlight);
 }
 
 
@@ -905,27 +942,15 @@ async function handle_doc_open(vscode_doc) {
     // VSCode supports jsonl and displays it as "JSON Lines". It also apparently supports "jsonc" - json with comments.
     // Note: jsonl apparently works fine with json streams i.e. with objects spanning multiple lines i.e. pretty-printed json lines.
     // TODO support jsonc somehow.
-    let eligible = false;
-    if (vscode_doc.languageId == 'json' || vscode_doc.languageId == 'jsonl' || vscode_doc.languageId == 'plaintext') {
-        eligible = true;
-        let doc_text = vscode_doc.getText();
-        try {
-            let [is_single_object, dataset_path, dataset_records] = autodetect_dataset(doc_text);
-        } catch (e) {
-            log_wrapper.log_simple_event(`abort: failed to parse document: ${e}`);
-            // FIXME mark as uneligible to prevent double-parsing
-            return;
-        }
-        // FIXME now the main goal here is to figure out if the current doc is highlightable
-    }
-    if (!eligible) {
+    if (!is_supported_language(vscode_doc.languageId)) {
         log_wrapper.log_simple_event(`abort: ineligible language id: ${vscode_doc.languageId}`);
         return;
     }
-    // Step 1 - autodetect json or not, we won't change the filetype because it is actually better to keep it plaintext since it doesn't interfere with rainbow highlighting!
-    let is_json = await try_autodetect_and_set_json_filetype(vscode, vscode.workspace.getConfiguration('rainbow-json'), extension_context, vscode_doc, log_wrapper.context_id);
 
-    // Step 2 - autodetect dataset location (this is non-trivial only for single-object files).
+    // We won't change the filetype for plaintext because keeping it plaintext avoids interfering with rainbow highlighting.
+    if (!per_doc_reversed_keys_to_highlight.has(vscode_doc.fileName)) {
+        autodetect_and_cache_highlight_keys(vscode_doc, log_wrapper.context_id);
+    }
 
     log_wrapper.log_simple_event('finishing');
 }
@@ -935,6 +960,14 @@ async function activate(context) {
     console.log('Activating Rainbow JSON');
     web_extension_uri = context.extensionUri;
     global_state = context.globalState;
+
+    try {
+        debug_log_output_channel = vscode.window.createOutputChannel('rainbow_json_debug_channel', {log: true});
+    } catch (_error) {
+        console.error('Rainbow JSON: Failed to create output log channel');
+    }
+
+    wipeout_enforcer_ambient_decoration = vscode.window.createTextEditorDecorationType({ color: new vscode.ThemeColor('editor.foreground') });
 
     enable_dynamic_semantic_tokenization();
     let enable_disposable = vscode.commands.registerCommand('rainbow-json.Enable', () => {
@@ -966,13 +999,6 @@ async function activate(context) {
         toggle_key_highlight(document, key_path);
     });
 
-    try {
-        debug_log_output_channel = vscode.window.createOutputChannel('rainbow_json_debug_channel', {log: true});
-    } catch (_error) {
-        console.error('Rainbow JSON: Failed to create output log channel');
-    }
-
-    wipeout_enforcer_ambient_decoration = vscode.window.createTextEditorDecorationType({ color: new vscode.ThemeColor('editor.foreground') });
     let doc_open_event = vscode.workspace.onDidOpenTextDocument(handle_doc_open);
 
     context.subscriptions.push(enable_disposable);

@@ -30,6 +30,7 @@ function collect_keys_from_node(node, path, freq_map) {
     }
 }
 
+// FIXME figure out if we still need this.
 function calculate_key_frequency_stats(lines, line_nums) {
     let records = [];
     try {

@@ -143,4 +143,45 @@ function autodetect_dataset(root, min_dataset_size) { // Returns (dataset_path, 
     return [best_path, best_size];
 }
 
+function calculate_dataset_key_frequency_stats(dataset_records) {
+    if (!Array.isArray(dataset_records)) {
+        return [];
+    }
+    let freq_map = new Map();
+    for (let record of dataset_records) {
+        if (is_primitive(record) || Array.isArray(record)) {
+            continue;
+        }
+        let key_paths = collect_key_paths(record);
+        for (let kp of key_paths) {
+            let kp_signature = JSON.stringify(kp);
+            if (freq_map.has(kp_signature)) {
+                freq_map.get(kp_signature).count += 1;
+            } else {
+                freq_map.set(kp_signature, { count: 1, order: freq_map.size, path: kp });
+            }
+        }
+    }
+    let sorted_stats = Array.from(freq_map.values()).sort((a, b) => {
+        if (b.count !== a.count) {
+            return b.count - a.count;
+        }
+        return a.order - b.order;
+    });
+    return sorted_stats.map(item => ({ path: item.path, count: item.count }));
+}
+
+
+function get_top_keys_to_highlight(dataset_records, min_frequency, min_keys_count, max_keys_count) {
+    let frequency_stats = calculate_dataset_key_frequency_stats(dataset_records);
+    frequency_stats = frequency_stats.filter(stat => stat.count >= min_frequency);
+    if (frequency_stats.length < min_keys_count) {
+        return [];
+    }
+    return frequency_stats.slice(0, max_keys_count).map(stat => stat.path);
+}
+
+
 module.exports.autodetect_dataset = autodetect_dataset;
+module.exports.calculate_dataset_key_frequency_stats = calculate_dataset_key_frequency_stats;
+module.exports.get_top_keys_to_highlight = get_top_keys_to_highlight;
