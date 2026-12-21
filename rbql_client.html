@@ -406,11 +406,6 @@ table th:first-child, table td:first-child {
 <body>
 
 <div id="rbql_console">
-    <div id="nested_path_section">
-        <span class="padded_label">Dataset path:</span><!--
-        --><input type="text" id="nested_path_input" placeholder=". (root) or e.g. data.records"><!--
-        --><button id="apply_nested_path_btn" title="Set nested JSON dataset path for preview and query">Apply</button>
-    </div>
     <div id="table_group">
         <div id="table_window">
             <table id="preview_table">
@@ -430,6 +425,11 @@ table th:first-child, table td:first-child {
         --><button id="rbql_run_btn" title="Run query and open result set in a new tab">Run</button>
     </div>
     <div style="margin-top: 10px;">
+        <div id="nested_path_section">
+            <span class="padded_label" style="padding-left: 0px;">Dataset path:</span><!--
+            --><input type="text" id="nested_path_input" placeholder=". (root) or e.g. data.records"><!--
+            --><button id="apply_nested_path_btn" title="Set nested JSON dataset path for preview and query">Apply</button>
+        </div>
         <div id="pretty_print_section">
             <label style="word-wrap:break-word" title="Adds extra whitespaces for each nested level"><input class="checkbox_input" id="pretty_print" type="checkbox"/>Pretty print</label>
         </div>
