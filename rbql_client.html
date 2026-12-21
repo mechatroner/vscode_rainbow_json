@@ -141,6 +141,44 @@ table th:first-child, table td:first-child {
     background-color: var(--vscode-button-hoverBackground);
 }
 
+#nested_path_section {
+    display: none;
+    margin-bottom: 10px;
+}
+
+#nested_path_input {
+    margin: 0px;
+    height: 24px !important;
+    font-family: Consolas, Monaco, monospace;
+    font-size: 14px !important;
+    padding-left: 4px;
+    background-color: var(--vscode-input-background);
+    caret-color: var(--vscode-input-foreground);
+    color: var(--vscode-input-foreground);
+    display: inline-block;
+    box-sizing: border-box;
+    vertical-align: middle;
+    width: 320px;
+}
+
+#apply_nested_path_btn {
+    margin: 0px;
+    width: 70px;
+    background-color: var(--vscode-button-secondaryBackground);
+    color: var(--vscode-button-secondaryForeground);
+    height: 24px !important;
+    padding: 0px;
+    display: inline-block;
+    outline: none;
+    vertical-align: middle;
+    box-sizing: border-box;
+    border-width: 0px;
+}
+
+#apply_nested_path_btn:hover {
+    background-color: var(--vscode-button-secondaryHoverBackground);
+}
+
 
 #clear_history_btn {
     margin: 0px;
@@ -368,6 +406,11 @@ table th:first-child, table td:first-child {
 <body>
 
 <div id="rbql_console">
+    <div id="nested_path_section">
+        <span class="padded_label">Dataset path:</span><!--
+        --><input type="text" id="nested_path_input" placeholder=". (root) or e.g. data.records"><!--
+        --><button id="apply_nested_path_btn" title="Set nested JSON dataset path for preview and query">Apply</button>
+    </div>
     <div id="table_group">
         <div id="table_window">
             <table id="preview_table">

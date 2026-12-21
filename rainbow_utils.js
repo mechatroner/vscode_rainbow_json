@@ -96,9 +96,130 @@ function get_default_python_udf_content() {
     return default_content;
 }
 
+// TODO consider adjusting UI to use an interactive element for path selection instead of a textbox entry so that we can get rid of parse_nested_path_string_for_rbql_preview_ui and format_nested_path_for_rbql_preview_ui.
+function parse_nested_path_string_for_rbql_preview_ui(nested_path_string) {
+    if (nested_path_string === null || nested_path_string === undefined) {
+        return [];
+    }
+    let trimmed = String(nested_path_string).trim();
+    if (!trimmed || trimmed === '.') {
+        return [];
+    }
+    if (trimmed.startsWith('[')) {
+        try {
+            let parsed = JSON.parse(trimmed);
+            if (Array.isArray(parsed)) {
+                for (let part of parsed) {
+                    if (typeof part !== 'string' && !Number.isInteger(part)) {
+                        throw new Error(`Invalid path element in JSON array: ${JSON.stringify(part)}`);
+                    }
+                }
+                return parsed;
+            }
+        } catch (e) {
+            if (e instanceof SyntaxError) {
+                // Could be bracket notation like "[0].items", fall through to dot/bracket parser.
+            } else {
+                throw e;
+            }
+        }
+    }
+    let normalized = trimmed.replace(/^\.+|\.+$/g, '');
+    if (!normalized) {
+        return [];
+    }
+    // Insert dots around bracket subscripts so both "a[0].b" and "a.[0].b" work uniformly.
+    let expanded = normalized.replace(/\[/g, '.[').replace(/\]/g, '].');
+    let raw_parts = expanded.split('.');
+    let result = [];
+    for (let part of raw_parts) {
+        part = part.trim();
+        if (!part.length) {
+            continue;
+        }
+        if (part.startsWith('[')) {
+            if (!part.endsWith(']')) {
+                throw new Error(`Bad integer subscript format in "${nested_path_string}"`);
+            }
+            let idx_str = part.slice(1, -1).trim();
+            if (!/^-?\d+$/.test(idx_str)) {
+                throw new Error(`Non-integer in subscript "${part}"`);
+            }
+            result.push(parseInt(idx_str, 10));
+        } else if (part.indexOf(']') !== -1) {
+            throw new Error(`Unexpected "]" in path "${nested_path_string}"`);
+        } else {
+            result.push(part);
+        }
+    }
+    return result;
+}
+
+
+function format_nested_path_for_rbql_preview_ui(path_parts) {
+    if (!path_parts || !path_parts.length) {
+        return '';
+    }
+    let simple = true;
+    for (let part of path_parts) {
+        if (typeof part === 'number') {
+            if (!Number.isInteger(part)) {
+                simple = false;
+                break;
+            }
+        } else if (typeof part === 'string') {
+            if (!part.length || /[.\[\]\s]/.test(part)) {
+                simple = false;
+                break;
+            }
+        } else {
+            simple = false;
+            break;
+        }
+    }
+    if (!simple) {
+        return JSON.stringify(path_parts);
+    }
+    let formatted = '';
+    for (let part of path_parts) {
+        if (typeof part === 'number') {
+            formatted += `[${part}]`;
+        } else {
+            formatted += (formatted.length ? '.' : '') + part;
+        }
+    }
+    return formatted;
+}
+
+
+function descend_into_nested_container(root_object, nested_table_path_parts) {
+    let current = root_object;
+    let current_path_descriptor = '.';
+    if (nested_table_path_parts) {
+        for (let part of nested_table_path_parts) {
+            if (current === null || current !== Object(current)) {
+                throw new Error(`Unable to descend into "${part}" node from ${current_path_descriptor} node`);
+            }
+            current = current[part];
+            if (current === null || current !== Object(current)) {
+                throw new Error(`Unable to descend into "${part}" node from ${current_path_descriptor} node`);
+            }
+            current_path_descriptor += `${part}.`;
+        }
+    }
+    if (current === null || current !== Object(current)) {
+        throw new Error(`Target JSON node at ${current_path_descriptor} is a primitive value and cannot be iterated`);
+    }
+    return current;
+}
+
+
 module.exports = {
     get_default_js_udf_content,
     get_default_python_udf_content,
     get_path_signature,
-    calculate_key_frequency_stats
+    calculate_key_frequency_stats,
+    parse_nested_path_string_for_rbql_preview_ui,
+    format_nested_path_for_rbql_preview_ui,
+    descend_into_nested_container
 };

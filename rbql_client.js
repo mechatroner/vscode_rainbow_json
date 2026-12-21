@@ -13,6 +13,7 @@ var last_preview_message = null;
 var adjust_join_table_header_callback = null;
 
 var unwrap_input = false; // TODO make this flag a UI checkbox that re-draws preview on click
+var is_single_object = false;
 
 function report_backend_language_change() {
     let backend_language = document.getElementById('select_backend_language').value;
@@ -35,10 +36,15 @@ function add_header_cell_with_text(cell_text, dst_row_elem) {
 }
 
 
-function add_header_row(table) {
+function add_header_row(table, is_kv) {
     let row_elem = document.createElement('tr');
     add_header_cell_with_text('NR', row_elem);
-    add_header_cell_with_text('a', row_elem);
+    if (is_kv) {
+        add_header_cell_with_text('a.key', row_elem);
+        add_header_cell_with_text('a.val', row_elem);
+    } else {
+        add_header_cell_with_text('a', row_elem);
+    }
     table.appendChild(row_elem);
 }
 
@@ -125,12 +131,18 @@ function make_preview_table() {
         return;
     }
 
-    add_header_row(table);
+    let is_kv = last_preview_message.is_kv;
+    add_header_row(table, is_kv);
     for (var r = 0; r < records.length; r++) {
         let row = document.createElement('tr');
         let NR = r + actual_start_record + 1;
         row.appendChild(make_nr_cell(String(NR)));
-        row.appendChild(make_data_cell(records[r]));
+        if (is_kv) {
+            row.appendChild(make_nr_cell(String(records[r][0])));
+            row.appendChild(make_data_cell(records[r][1]));
+        } else {
+            row.appendChild(make_data_cell(records[r]));
+        }
         table.appendChild(row);
     }
 }
@@ -215,6 +227,19 @@ function clear_history() {
 }
 
 
+function apply_nested_path() {
+    let nested_path_str = document.getElementById('nested_path_input').value;
+    vscode.postMessage({'msg_type': 'new_nested_path', 'nested_path_str': nested_path_str});
+}
+
+
+function handle_nested_path_keydown(event) {
+    if (event.keyCode == 13) {
+        apply_nested_path();
+    }
+}
+
+
 function start_rbql() {
     var rbql_text = document.getElementById('rbql_input').value;
     if (!rbql_text || rbql_running)
@@ -224,7 +249,11 @@ function start_rbql() {
     let backend_language = document.getElementById('select_backend_language').value;
     let pretty_print = document.getElementById('pretty_print').checked;
     let wrap_output = document.getElementById('wrap_output').checked;
-    vscode.postMessage({'msg_type': 'run', 'query': rbql_text, 'backend_language': backend_language, 'unwrap_input': unwrap_input, 'wrap_output': wrap_output, 'pretty_print': pretty_print});
+    let run_msg = {'msg_type': 'run', 'query': rbql_text, 'backend_language': backend_language, 'unwrap_input': unwrap_input, 'wrap_output': wrap_output, 'pretty_print': pretty_print};
+    if (is_single_object) {
+        run_msg['nested_path_str'] = document.getElementById('nested_path_input').value;
+    }
+    vscode.postMessage(run_msg);
 }
 
 
@@ -245,12 +274,20 @@ function handle_message(msg_event) {
         }
         let pretty_print = message['pretty_print']; // FIXME pass from global state preferences
         let is_array = message['is_array'];
+        is_single_object = message['is_single_object'];
         last_preview_message = message;
         document.getElementById("select_backend_language").value = message['backend_language'];
         assign_backend_lang_selection_title();
         document.getElementById("pretty_print").checked = pretty_print;
         unwrap_input = is_array;
         document.getElementById("wrap_output").checked = is_array; // By default wrap output if we unwrap input (which we do for arrays).
+        let nested_path_section = document.getElementById("nested_path_section");
+        if (is_single_object) {
+            nested_path_section.style.display = 'block';
+            document.getElementById("nested_path_input").value = message['nested_table_path_str'] || '';
+        } else {
+            nested_path_section.style.display = 'none';
+        }
         make_preview_table();
 
         let integration_test_query = message['integration_test_query'];
@@ -271,8 +308,21 @@ function handle_message(msg_event) {
         }
     }
 
-    if (message_type == 'navigate' || message_type == 'resample') {
+    if (message_type == 'navigate') {
         last_preview_message = message;
+        make_preview_table();
+    }
+
+    if (message_type == 'new_nested_samples') {
+        last_preview_message = message;
+        if (!message.preview_sampling_error) {
+            let is_array = message['is_array'];
+            unwrap_input = is_array;
+            document.getElementById("wrap_output").checked = is_array;
+            if (message.hasOwnProperty('nested_table_path_str')) {
+                document.getElementById("nested_path_input").value = message['nested_table_path_str'];
+            }
+        }
         make_preview_table();
     }
 
@@ -345,6 +395,8 @@ function main() {
     document.getElementById("rbql_input").addEventListener("keyup", handle_input_keyup);
     document.getElementById("rbql_input").addEventListener("keydown", handle_input_keydown);
     document.getElementById("udf_button").addEventListener("click", handle_udf_edit);
+    document.getElementById("apply_nested_path_btn").addEventListener("click", apply_nested_path);
+    document.getElementById("nested_path_input").addEventListener("keydown", handle_nested_path_keydown);
     document.getElementById("rbql_input").focus();
 }
 

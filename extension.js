@@ -19,6 +19,12 @@ let per_doc_reversed_keys_to_highlight = new Map(); // Stores per-doc reversed (
 let client_html_template = null;
 let web_extension_uri = null;
 
+// TODO:
+// * Nested iteration
+// * RBQL button
+// * Python Integration
+// * Show path for jsonl and all autodetected files on hover.
+
 // FIXME figure out why array_like_object_variable_key_path_1.json is not getting autohighligthed.
 
 // Start with rainbow2 because rainbow1 has no color.
@@ -134,41 +140,55 @@ function parse_json_string_as_stream(text) {
 
 
 function full_doc_parse(vscode_doc) {
-    const starts_with_square_bracket_rgx = /^\s*\[/;
-    //const ends_with_square_bracket_rgx = /\]\s*$/;
     let doc_text = vscode_doc.getText();
-    if (starts_with_square_bracket_rgx.test(doc_text)) {
-        try {
-            let root_array = JSON.parse(doc_text);
-            assert(Array.isArray(root_array)); // This must be true because we parsed it and it starts with a square bracket.
-            return [true, root_array];
-        } catch (e) {
-            // Do nothing, not a single array, proceed with stream mode.
+    try {
+        let root_object = JSON.parse(doc_text);
+        if (root_object !== Object(root_object)) {
+            return { is_single_object: false, root_object: null, stream_records: [root_object], default_nested_path: null };
         }
+        let default_nested_path = [];
+        if (!Array.isArray(root_object)) {
+            let config = vscode.workspace.getConfiguration('rainbow-json');
+            let min_frequency = config.get('autohighlight_key_frequency', 2);
+            let min_keys_count = config.get('autohighlight_min_keys_count', 2);
+            let detected_path = autodetect_json_dataset.autodetect_dataset(root_object, min_frequency, min_keys_count);
+            if (detected_path !== null) {
+                default_nested_path = detected_path;
+            }
+        }
+        return { is_single_object: true, root_object: root_object, stream_records: null, default_nested_path: default_nested_path };
+    } catch (e) {
+        // Not a single JSON object/array, proceed with stream mode.
     }
     let records = parse_json_string_as_stream(doc_text);
-    return [false, records];
+    return { is_single_object: false, root_object: null, stream_records: records, default_nested_path: null };
 }
 
 
-// The main purpose of this class is to map doc_id -> records list for RBQL preview.
+// The main purpose of this class is to map doc_id -> parsed document data for RBQL preview.
 // It does full doc parsing which can be expensive so we only do this when RBQL interface requested and only if document was updated.
 class FullDocRecordCache {
     constructor() {
         this.doc_records = new Map();
     }
-    get_document_records(vscode_doc) {
+    get_parsed_document(vscode_doc) {
         let file_name = vscode_doc.fileName;
         if (!file_name) {
-            return;
+            return null;
         }
         let cache_entry = this.doc_records.get(file_name);
         if (!cache_entry || cache_entry.version != vscode_doc.version) {
-            let [is_array, records] = full_doc_parse(vscode_doc);
-            cache_entry = {'version': vscode_doc.version, 'is_array': is_array, 'records': records};
+            let parsed = full_doc_parse(vscode_doc);
+            cache_entry = {
+                version: vscode_doc.version,
+                is_single_object: parsed.is_single_object,
+                root_object: parsed.root_object,
+                stream_records: parsed.stream_records,
+                default_nested_path: parsed.default_nested_path
+            };
             this.doc_records.set(file_name, cache_entry);
         }
-        return [cache_entry.records, cache_entry.is_array];
+        return cache_entry;
     }
 }
 
@@ -531,10 +551,50 @@ function adjust_webview_paths(preview_panel, client_html, paths_list) {
 
 
 function sample_preview_records_from_context(rbql_context, dst_message, preview_window_size) {
-    let [records, is_array] = rbql_preview_records_cache.get_document_records(rbql_context.input_document);
+    let parsed_doc = null;
+    try {
+        parsed_doc = rbql_preview_records_cache.get_parsed_document(rbql_context.input_document);
+    } catch (e) {
+        dst_message.preview_sampling_error = e.message;
+        return;
+    }
+    if (!parsed_doc) {
+        dst_message.preview_sampling_error = 'Unable to read input document';
+        return;
+    }
+
+    if (rbql_context.nested_table_path_parts === undefined) {
+        rbql_context.nested_table_path_parts = parsed_doc.default_nested_path;
+    }
+
+    dst_message.is_single_object = parsed_doc.is_single_object;
+    dst_message.nested_table_path_str = parsed_doc.is_single_object ? rainbow_utils.format_nested_path_for_rbql_preview_ui(rbql_context.nested_table_path_parts) : '';
+
+    let records = [];
+    let is_array = false;
+    let is_kv = false;
+    if (parsed_doc.is_single_object) {
+        try {
+            let target_container = rainbow_utils.descend_into_nested_container(parsed_doc.root_object, rbql_context.nested_table_path_parts);
+            if (Array.isArray(target_container)) {
+                records = target_container;
+                is_array = true;
+            } else {
+                records = Object.entries(target_container);
+                is_kv = true;
+            }
+        } catch (e) {
+            dst_message.preview_sampling_error = e.message;
+            return;
+        }
+    } else {
+        records = parsed_doc.stream_records;
+    }
+
     rbql_context.requested_start_record = Math.max(0, Math.min(rbql_context.requested_start_record, records.length - preview_window_size));
     let preview_records = records.slice(rbql_context.requested_start_record, rbql_context.requested_start_record + preview_window_size);
     dst_message.is_array = is_array;
+    dst_message.is_kv = is_kv;
     dst_message.preview_records = preview_records;
     dst_message.actual_start_record = rbql_context.requested_start_record;
 }
@@ -612,7 +672,7 @@ function read_user_init_code(rbql_init_source_path) {
 }
 
 
-async function rbql_query_web(query_text, input_document, unwrap_input, wrap_output, pretty_print, output_warnings) {
+async function rbql_query_web(query_text, input_document, unwrap_input, wrap_output, pretty_print, nested_table_path_parts, output_warnings) {
     let user_init_code = '';
     let default_init_source_path = path.join(os.homedir(), '.rbql_init_source.js');
     if (!is_web_ext && fs.existsSync(default_init_source_path)) {
@@ -621,7 +681,12 @@ async function rbql_query_web(query_text, input_document, unwrap_input, wrap_out
     let join_tables_registry = null;
     let output_stream = new PseudoWritable();
     let input_stream = stream.Readable.from([input_document.getText()]);
-    let input_iterator = new rbql_json.StreamingJsonIterator(input_stream, unwrap_input);
+    let input_iterator = null;
+    if (nested_table_path_parts !== null && nested_table_path_parts !== undefined) {
+        input_iterator = new rbql_json.NestedTableJsonIterator(input_stream, nested_table_path_parts);
+    } else {
+        input_iterator = new rbql_json.StreamingJsonIterator(input_stream, unwrap_input);
+    }
     let close_output_on_finish = false;
     let pretty_indent = pretty_print ? 4 : null;
     let output_writer = new rbql_json.JsonWriter(output_stream, close_output_on_finish, '\n', pretty_indent, wrap_output);
@@ -656,7 +721,7 @@ async function handle_rbql_result_file_web(text_doc, warnings) {
 }
 
 
-async function run_rbql_query(webview, input_path, backend_language, rbql_query, unwrap_input, wrap_output, pretty_print, integration_test_options=null) {
+async function run_rbql_query(webview, input_path, backend_language, rbql_query, unwrap_input, wrap_output, pretty_print, nested_table_path_parts, integration_test_options=null) {
     let log_wrapper = new StackContextLogWrapper('run-rbql-query');
     log_wrapper.log_simple_event('start');
     last_rbql_queries.set(file_path_to_query_key(input_path), rbql_query);
@@ -667,7 +732,7 @@ async function run_rbql_query(webview, input_path, backend_language, rbql_query,
         let result_doc = null;
         try {
             log_wrapper.log_simple_event('using web mode');
-            let result_content = await rbql_query_web(rbql_query, rbql_context.input_document, unwrap_input, wrap_output, pretty_print, warnings);
+            let result_content = await rbql_query_web(rbql_query, rbql_context.input_document, unwrap_input, wrap_output, pretty_print, nested_table_path_parts, warnings);
             let output_doc_cfg = {content: result_content, language: 'json'};
             extension_context.autodetection_temporarily_disabled_for_rbql = true;
             result_doc = await vscode.workspace.openTextDocument(output_doc_cfg);
@@ -755,14 +820,37 @@ async function handle_rbql_client_message(webview, message, integration_test_opt
         await webview.postMessage(protocol_message);
     }
 
+    if (message_type == 'new_nested_path') {
+        let nested_path_str = message['nested_path_str'];
+        let protocol_message = {'msg_type': 'new_nested_samples'};
+        try {
+            rbql_context.nested_table_path_parts = rainbow_utils.parse_nested_path_string_for_rbql_preview_ui(nested_path_str);
+            rbql_context.requested_start_record = 0;
+            sample_preview_records_from_context(rbql_context, protocol_message, preview_window_size);
+        } catch (e) {
+            protocol_message.preview_sampling_error = e.message;
+        }
+        await webview.postMessage(protocol_message);
+    }
+
     if (message_type == 'run') {
         let rbql_query = message['query'];
         let backend_language = message['backend_language'];
         let unwrap_input = message['unwrap_input'];
         let wrap_output = message['wrap_output'];
         let pretty_print = message['pretty_print'];
+        let nested_table_path_parts = rbql_context.nested_table_path_parts !== undefined ? rbql_context.nested_table_path_parts : null;
+        if (nested_table_path_parts !== null && message.hasOwnProperty('nested_path_str')) {
+            try {
+                nested_table_path_parts = rainbow_utils.parse_nested_path_string_for_rbql_preview_ui(message['nested_path_str']);
+                rbql_context.nested_table_path_parts = nested_table_path_parts;
+            } catch (e) {
+                await send_report_to_webview(webview, 'Input error', e.message);
+                return;
+            }
+        }
         await update_query_history(rbql_query);
-        await run_rbql_query(webview, rbql_context.input_document_path, backend_language, rbql_query, unwrap_input, wrap_output, pretty_print, integration_test_options);
+        await run_rbql_query(webview, rbql_context.input_document_path, backend_language, rbql_query, unwrap_input, wrap_output, pretty_print, nested_table_path_parts, integration_test_options);
     }
 
     if (message_type == 'edit_udf') {
@@ -809,7 +897,7 @@ async function edit_rbql(integration_test_options=null) {
     // For web orig_uri.scheme can have other valid values e.g. `vscode-test-web` when testing the browser integration.
     if (orig_uri.scheme != 'file' && orig_uri.scheme != 'untitled')
         return;
-    input_path = active_doc.fileName;
+    let input_path = active_doc.fileName;
     if (!input_path) {
         show_single_line_error("Unable to run RBQL for this file");
         return;
