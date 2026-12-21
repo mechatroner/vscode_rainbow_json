@@ -1,11 +1,6 @@
 #!/usr/bin/env python
 
-import os
 import sys
-import codecs
-import time
-import tempfile
-import subprocess
 import argparse
 import json
 import base64
@@ -15,34 +10,38 @@ import rbql
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('query', help='Query string')
-    parser.add_argument('input_table_path', metavar='FILE', help='input path')
-    parser.add_argument('delim', help='Delimiter')
-    parser.add_argument('policy', help='csv split policy')
-    parser.add_argument('output_table_path', metavar='FILE', help='output path')
-    parser.add_argument('output_delim', help='Out Delimiter')
-    parser.add_argument('output_policy', help='Out csv policy')
-    parser.add_argument('comment_prefix', help='Comment prefix')
-    parser.add_argument('encoding', help='encoding')
-    parser.add_argument('--with_headers', action='store_true', help='use headers')
-    parser.add_argument('--strip_spaces', action='store_true', help='strip spaces')
+    parser.add_argument('query', help='Base64-encoded RBQL query string')
+    parser.add_argument('output_table_path', metavar='FILE', help='Output file path')
+    parser.add_argument('--input_path', metavar='FILE', default=None, help='Input file path (reads stdin if omitted)')
+    parser.add_argument('--unwrap_input', action='store_true', help='Unwrap root JSON array')
+    parser.add_argument('--wrap_output', action='store_true', help='Wrap output records in JSON array')
+    parser.add_argument('--pretty_indent', type=int, default=None, help='Pretty-print indentation spaces')
+    parser.add_argument('--nested_table_path_parts', default=None, help='Base64-encoded JSON array of nested path parts')
     args = parser.parse_args()
 
-    delim = args.delim
-    policy = args.policy
-    output_delim = args.output_delim
-    output_policy = args.output_policy
-    query = base64.standard_b64decode(args.query).decode("utf-8")
-    input_path = args.input_table_path
-    comment_prefix = args.comment_prefix if args.comment_prefix else None
-    csv_encoding = args.encoding
+    query = base64.standard_b64decode(args.query).decode('utf-8')
+    input_path = args.input_path
     output_path = args.output_table_path
-    with_headers = args.with_headers
-    strip_spaces = args.strip_spaces
-    
+    unwrap_array = args.unwrap_input
+    wrap_into_array = args.wrap_output
+    pretty_indent = args.pretty_indent
+    nested_table_path_parts = None
+    if args.nested_table_path_parts is not None:
+        nested_table_path_parts = json.loads(base64.standard_b64decode(args.nested_table_path_parts).decode('utf-8'))
+
     try:
         warnings = []
-        rbql.query_csv(query, input_path, delim, policy, output_path, output_delim, output_policy, csv_encoding, warnings, with_headers, comment_prefix, user_init_code='', colorize_output=False, strip_whitespaces=strip_spaces)
+        rbql.query_json(
+            query,
+            input_path,
+            output_path,
+            warnings,
+            unwrap_array=unwrap_array,
+            wrap_into_array=wrap_into_array,
+            pretty_indent=pretty_indent,
+            user_init_code='',
+            nested_table_path_parts=nested_table_path_parts
+        )
         sys.stdout.write(json.dumps({'warnings': warnings}))
     except Exception as e:
         error_type, error_msg = rbql.exception_to_error_info(e)

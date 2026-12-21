@@ -19,10 +19,9 @@ let rbql_status_bar_button = null;
 
 let client_html_template = null;
 let web_extension_uri = null;
+let vscode_rbql_script_path = null;
 
 // TODO:
-// * Nested iteration
-// * RBQL button
 // * Python Integration
 // * Show path for jsonl and all autodetected files on hover.
 // * Improve icon/logo
@@ -785,6 +784,140 @@ async function handle_rbql_result_file_web(text_doc, warnings) {
 }
 
 
+function command_async_wrapper(cmd, args, stdin_text=null) {
+    return new Promise(function(resolve, reject) {
+        let stdout_data = '';
+        let stderr_data = '';
+        let spawn_env = Object.assign({}, process.env, { PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' });
+        let child = child_process.spawn(cmd, args, { windowsHide: true, env: spawn_env });
+        child.stdout.on('data', function(data) {
+            stdout_data += data.toString('utf8');
+        });
+        child.stderr.on('data', function(data) {
+            stderr_data += data.toString('utf8');
+        });
+        child.on('close', function(code) {
+            resolve({ exit_code: code, stdout: stdout_data, stderr: stderr_data });
+        });
+        child.on('error', function(err) {
+            reject(err);
+        });
+        child.stdin.on('error', function(_err) {
+            // Ignore EPIPE if Python exits early before reading stdin.
+        });
+        if (stdin_text !== null && stdin_text !== undefined) {
+            child.stdin.end(stdin_text, 'utf8');
+        } else {
+            child.stdin.end();
+        }
+    });
+}
+
+
+async function run_python_and_parse_output(cmd, args, stdin_text=null) {
+    let execution_result = null;
+    let spawn_error = null;
+    try {
+        execution_result = await command_async_wrapper(cmd, args, stdin_text);
+    } catch (error) {
+        spawn_error = error;
+    }
+
+    // On Windows, Python 3 is often installed as "python" rather than "python3",
+    // or "python3" can invoke the Microsoft Store alias (exit code 9009 with empty stdout).
+    let should_retry_with_python = false;
+    if (cmd == 'python3') {
+        if (spawn_error && spawn_error.code == 'ENOENT') {
+            should_retry_with_python = true;
+        } else if (execution_result && process.platform == 'win32' && execution_result.exit_code == 9009 && !execution_result.stdout) {
+            should_retry_with_python = true;
+        }
+    }
+    if (should_retry_with_python) {
+        spawn_error = null;
+        execution_result = null;
+        try {
+            execution_result = await command_async_wrapper('python', args, stdin_text);
+        } catch (error) {
+            spawn_error = error;
+        }
+    }
+
+    if (spawn_error) {
+        let error_details = spawn_error ? spawn_error.name + ': ' + spawn_error.message : '';
+        let error_msg = 'Something went wrong.\nMake sure you have python3 installed and added to the PATH variable in your OS.\nOr you can use RBQL with JavaScript instead - it should work out of the box\nDetails:\n' + error_details;
+        return { error_type: 'Integration', error_msg: error_msg, invocation_error: 1 };
+    }
+
+    let json_report = execution_result.stdout;
+    if (execution_result.exit_code !== 0 || !json_report) {
+        let error_msg = execution_result.stderr || json_report || `Python process exited with code ${execution_result.exit_code}`;
+        return { error_type: 'Integration', error_msg: error_msg };
+    }
+    try {
+        return JSON.parse(json_report);
+    } catch (_e) {
+        let error_msg = execution_result.stderr || 'Unable to parse JSON report';
+        return { error_type: 'Integration', error_msg: error_msg };
+    }
+}
+
+
+function make_temp_rbql_output_path() {
+    let unique_suffix = `${Date.now()}_${process.pid}_${Math.floor(Math.random() * 1000000)}`;
+    return path.join(os.tmpdir(), `vscode_rainbow_json_rbql_${unique_suffix}.json`);
+}
+
+
+async function rbql_query_python(query_text, input_document, input_path, unwrap_input, wrap_output, pretty_print, nested_table_path_parts, integration_test_options=null) {
+    let script_path = vscode_rbql_script_path || path.join(__dirname, 'rbql_core', 'vscode_rbql.py');
+    let temp_output_path = make_temp_rbql_output_path();
+    let python_cmd = integration_test_options && integration_test_options.hasOwnProperty('python_cmd') ? integration_test_options['python_cmd'] : 'python3';
+    let cmd_safe_query = Buffer.from(query_text, 'utf-8').toString('base64');
+    let args = [script_path, cmd_safe_query, temp_output_path];
+
+    let use_stdin = input_document.isDirty || !input_document.uri || input_document.uri.scheme != 'file';
+    let stdin_text = null;
+    if (use_stdin) {
+        stdin_text = input_document.getText();
+    } else {
+        args.push('--input_path', input_path);
+    }
+    if (unwrap_input) {
+        args.push('--unwrap_input');
+    }
+    if (wrap_output) {
+        args.push('--wrap_output');
+    }
+    if (pretty_print) {
+        args.push('--pretty_indent', '4');
+    }
+    if (nested_table_path_parts !== null && nested_table_path_parts !== undefined) {
+        let encoded_path_parts = Buffer.from(JSON.stringify(nested_table_path_parts), 'utf-8').toString('base64');
+        args.push('--nested_table_path_parts', encoded_path_parts);
+    }
+
+    try {
+        let execution_result = await run_python_and_parse_output(python_cmd, args, stdin_text);
+        if (execution_result.hasOwnProperty('error_type') || execution_result.hasOwnProperty('error_msg')) {
+            return { error_type: execution_result.error_type, error_msg: execution_result.error_msg };
+        }
+        let result_content = fs.readFileSync(temp_output_path, 'utf8');
+        return { result_content: result_content, warnings: execution_result.warnings || [] };
+    } catch (e) {
+        return { error_type: 'Integration', error_msg: e.message };
+    } finally {
+        try {
+            if (fs.existsSync(temp_output_path)) {
+                fs.unlinkSync(temp_output_path);
+            }
+        } catch (_e) {
+            // Ignore cleanup errors for temp file.
+        }
+    }
+}
+
+
 async function run_rbql_query(webview, input_path, backend_language, rbql_query, unwrap_input, wrap_output, pretty_print, nested_table_path_parts, integration_test_options=null) {
     let log_wrapper = new StackContextLogWrapper('run-rbql-query');
     log_wrapper.log_simple_event('start');
@@ -813,17 +946,31 @@ async function run_rbql_query(webview, input_path, backend_language, rbql_query,
             return;
         }
     } else {
-        await send_report_to_webview(webview, 'Env error', 'Python backend is not supported yet');
-        return;
+        log_wrapper.log_simple_event('using python backend');
         if (is_web_ext) {
             await send_report_to_webview(webview, 'Env error', 'Unable to run: Python backend is not supported in web mode');
             return;
         }
-        if (rbql_context.input_document.isDirty) {
-            await send_report_to_webview(webview, 'Env error', 'Unable to run: input file has unsaved changes');
+        let py_result = await rbql_query_python(rbql_query, rbql_context.input_document, input_path, unwrap_input, wrap_output, pretty_print, nested_table_path_parts, integration_test_options);
+        if (py_result.hasOwnProperty('error_type') || py_result.hasOwnProperty('error_msg')) {
+            log_wrapper.log_simple_event('finished with error');
+            await send_report_to_webview(webview, py_result.error_type, py_result.error_msg);
             return;
         }
-        // FIXME support python backend.
+        try {
+            let output_doc_cfg = {content: py_result.result_content, language: 'json'};
+            extension_context.autodetection_temporarily_disabled_for_rbql = true;
+            let result_doc = await vscode.workspace.openTextDocument(output_doc_cfg);
+            await send_report_to_webview(webview, null, null);
+            await handle_rbql_result_file_web(result_doc, py_result.warnings);
+            extension_context.dynamic_dialect_for_next_request = null;
+            extension_context.autodetection_temporarily_disabled_for_rbql = false;
+            log_wrapper.log_simple_event('finished OK');
+        } catch (e) {
+            extension_context.autodetection_temporarily_disabled_for_rbql = false;
+            log_wrapper.log_simple_event('finished with error');
+            await send_report_to_webview(webview, 'Integration', e.message);
+        }
     }
 }
 
@@ -1129,6 +1276,9 @@ async function activate(context) {
     console.log('Activating Rainbow JSON');
     web_extension_uri = context.extensionUri;
     global_state = context.globalState;
+    if (!is_web_ext && context.asAbsolutePath) {
+        vscode_rbql_script_path = context.asAbsolutePath('rbql_core/vscode_rbql.py');
+    }
 
     try {
         debug_log_output_channel = vscode.window.createOutputChannel('rainbow_json_debug_channel', {log: true});
