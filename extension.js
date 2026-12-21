@@ -14,7 +14,8 @@ const autodetect_json_dataset = require('./autodetect_json_dataset');
 
 let rainbow_token_event = null;
 
-let per_doc_reversed_keys_to_highlight = new Map(); // Stores per-doc reversed (leaf->root instead of root->leaf) key paths to highlight.
+let per_doc_dataset = new Map(); // Stores per-doc { has_dataset, keys_to_highlight } where keys_to_highlight holds reversed (leaf->root) key paths.
+let rbql_status_bar_button = null;
 
 let client_html_template = null;
 let web_extension_uri = null;
@@ -24,6 +25,12 @@ let web_extension_uri = null;
 // * RBQL button
 // * Python Integration
 // * Show path for jsonl and all autodetected files on hover.
+// * Improve icon/logo
+
+
+// TODO: add feature -> use this object as dataset root on right click (for arrays only?) - it should highlight the most frequent keys and set it as default for RBQL.
+// This would also allow us to get rid of the dataset selection path entry field in RBQL UI.
+
 
 // FIXME figure out why array_like_object_variable_key_path_1.json is not getting autohighligthed.
 
@@ -233,10 +240,11 @@ function get_keys_to_highlight(document) {
     if (!document.fileName) {
         return [];
     }
-    if (!per_doc_reversed_keys_to_highlight.has(document.fileName)) {
+    if (!per_doc_dataset.has(document.fileName)) {
         autodetect_and_cache_highlight_keys(document);
     }
-    let keys_to_highlight = per_doc_reversed_keys_to_highlight.get(document.fileName);
+    let doc_dataset = per_doc_dataset.get(document.fileName);
+    let keys_to_highlight = doc_dataset ? doc_dataset.keys_to_highlight : null;
     if (!keys_to_highlight || !keys_to_highlight.length) {
         return [];
     }
@@ -347,6 +355,62 @@ function get_active_editor() {
     if (!active_editor)
         return null;
     return active_editor;
+}
+
+
+function get_active_doc(active_editor=null) {
+    if (!active_editor)
+        active_editor = get_active_editor();
+    if (!active_editor)
+        return null;
+    var active_doc = active_editor.document;
+    if (!active_doc)
+        return null;
+    return active_doc;
+}
+
+
+function is_active_doc(vscode_doc) {
+    let active_doc = get_active_doc();
+    return Boolean(active_doc && active_doc.uri && vscode_doc && vscode_doc.uri && active_doc.uri.toString() == vscode_doc.uri.toString());
+}
+
+
+function show_rbql_status_bar_button() {
+    if (!rbql_status_bar_button) {
+        rbql_status_bar_button = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left);
+    }
+    rbql_status_bar_button.text = 'Query';
+    rbql_status_bar_button.tooltip = 'Click to run SQL-like RBQL query';
+    rbql_status_bar_button.command = 'rainbow-json.RBQL';
+    rbql_status_bar_button.show();
+}
+
+
+function hide_rbql_status_bar_button() {
+    if (rbql_status_bar_button) {
+        rbql_status_bar_button.hide();
+    }
+}
+
+
+function update_rbql_status_bar_button(vscode_doc, logging_context_id=null) {
+    if (!is_eligible_doc(vscode_doc) || !is_supported_language(vscode_doc.languageId)) {
+        hide_rbql_status_bar_button();
+        return;
+    }
+    // Documents already loaded before activation completes (e.g. split panes on startup or opening
+    // multiple files at once) won't fire onDidOpenTextDocument, and onDidChangeActiveTextEditor
+    // runs before semantic tokenization — lazily autodetect on cache miss so the Query button still appears.
+    if (!per_doc_dataset.has(vscode_doc.fileName)) {
+        autodetect_and_cache_highlight_keys(vscode_doc, logging_context_id);
+    }
+    let doc_dataset = per_doc_dataset.get(vscode_doc.fileName);
+    if (doc_dataset && doc_dataset.has_dataset) {
+        show_rbql_status_bar_button();
+    } else {
+        hide_rbql_status_bar_button();
+    }
 }
 
 
@@ -488,11 +552,11 @@ function toggle_key_highlight(document, key_path) {
 
     let reversed_path = key_path.slice().reverse();
 
-    if (!per_doc_reversed_keys_to_highlight.has(document.fileName)) {
-        per_doc_reversed_keys_to_highlight.set(document.fileName, []);
+    if (!per_doc_dataset.has(document.fileName)) {
+        per_doc_dataset.set(document.fileName, { has_dataset: false, keys_to_highlight: [] });
     }
 
-    let keys_list = per_doc_reversed_keys_to_highlight.get(document.fileName);
+    let keys_list = per_doc_dataset.get(document.fileName).keys_to_highlight;
     let target_key_path_signature = rainbow_utils.get_path_signature(reversed_path);
 
     // Check if path already exists
@@ -998,13 +1062,13 @@ function autodetect_and_cache_highlight_keys(document, logging_context_id=null) 
         [is_single_object, dataset_path, dataset_records] = autodetect_dataset(doc_text, min_dataset_size, min_keys_count);
     } catch (e) {
         log_wrapper.log_doc_event(`abort: failed to parse document: ${e}`, document);
-        per_doc_reversed_keys_to_highlight.set(document.fileName, []);
+        per_doc_dataset.set(document.fileName, { has_dataset: false, keys_to_highlight: [] });
         return;
     }
 
     if (!dataset_records) {
         log_wrapper.log_doc_event('no json dataset detected', document);
-        per_doc_reversed_keys_to_highlight.set(document.fileName, []);
+        per_doc_dataset.set(document.fileName, { has_dataset: false, keys_to_highlight: [] });
         return;
     }
 
@@ -1013,7 +1077,18 @@ function autodetect_and_cache_highlight_keys(document, logging_context_id=null) 
     log_wrapper.log_doc_event(`number of frequent keys found in dataset: ${top_key_paths.length}`, document);
 
     let keys_to_highlight = top_key_paths.map(build_reversed_quoted_key_path.bind(null, dataset_path));
-    per_doc_reversed_keys_to_highlight.set(document.fileName, keys_to_highlight);
+    per_doc_dataset.set(document.fileName, { has_dataset: true, keys_to_highlight: keys_to_highlight });
+}
+
+
+function handle_editor_switch(editor) {
+    let log_wrapper = new StackContextLogWrapper('handle_editor_switch');
+    // This event is not triggered when language mode is changed.
+    // We need this handler to hide and show UI elements when user switches between the doc tabs.
+    // When the file is larger than 50MB, editor and active_doc are null/undefined.
+    let active_doc = editor ? editor.document : null;
+    log_wrapper.log_doc_event('editor switch', active_doc);
+    update_rbql_status_bar_button(active_doc, log_wrapper.context_id);
 }
 
 
@@ -1031,12 +1106,19 @@ async function handle_doc_open(vscode_doc) {
     // TODO support jsonc somehow.
     if (!is_supported_language(vscode_doc.languageId)) {
         log_wrapper.log_simple_event(`abort: ineligible language id: ${vscode_doc.languageId}`);
+        if (is_active_doc(vscode_doc)) {
+            hide_rbql_status_bar_button();
+        }
         return;
     }
 
     // We won't change the filetype for plaintext because keeping it plaintext avoids interfering with rainbow highlighting.
-    if (!per_doc_reversed_keys_to_highlight.has(vscode_doc.fileName)) {
+    if (!per_doc_dataset.has(vscode_doc.fileName)) {
         autodetect_and_cache_highlight_keys(vscode_doc, log_wrapper.context_id);
+    }
+
+    if (is_active_doc(vscode_doc)) {
+        update_rbql_status_bar_button(vscode_doc, log_wrapper.context_id);
     }
 
     log_wrapper.log_simple_event('finishing');
@@ -1087,15 +1169,28 @@ async function activate(context) {
     });
 
     let doc_open_event = vscode.workspace.onDidOpenTextDocument(handle_doc_open);
+    let switch_event = vscode.window.onDidChangeActiveTextEditor(handle_editor_switch);
 
     context.subscriptions.push(enable_disposable);
     context.subscriptions.push(disable_disposable);
     context.subscriptions.push(toggle_key_disposable);
     context.subscriptions.push(rbql_cmd);
     context.subscriptions.push(doc_open_event);
+    context.subscriptions.push(switch_event);
+
+    // Need this because "onDidOpenTextDocument()" doesn't get called for the first open document.
+    let active_doc = get_active_doc();
+    if (active_doc) {
+        handle_doc_open(active_doc);
+    }
 }
 
-function deactivate() {}
+function deactivate() {
+    if (rbql_status_bar_button) {
+        rbql_status_bar_button.dispose();
+        rbql_status_bar_button = null;
+    }
+}
 
 // eslint-disable-next-line no-undef
 module.exports = {
