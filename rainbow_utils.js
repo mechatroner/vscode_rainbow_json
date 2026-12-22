@@ -156,29 +156,10 @@ function descend_into_nested_container(root_object, nested_table_path_parts) {
 }
 
 
-// FIXME Check if this duplicates other existing code.
-function position_in_range(position, start_pos, end_pos) {
-    if (!start_pos || !end_pos) {
-        return false;
-    }
-    if (position.line < start_pos.line || position.line > end_pos.line) {
-        return false;
-    }
-    if (position.line === start_pos.line && position.character < start_pos.character) {
-        return false;
-    }
-    if (position.line === end_pos.line && position.character > end_pos.character) {
-        return false;
-    }
-    return true;
-}
-
-
-// FIXME Check if this duplicates other existing code.
 // Recursive helper for find_container_path_at_position; returns { path } when position is inside node (with path=null on scalars) or null if outside.
 function find_container_path_at_position_recursive(node, position, current_path) {
-    let full_start = node.parent_key_position !== null ? node.parent_key_position : node.start_position;
-    if (!position_in_range(position, full_start, node.end_position)) {
+    let full_range = node.getFullRange();
+    if (!full_range || !full_range.contains(position)) {
         return null;
     }
     if (node.node_type === 'SCALAR') {

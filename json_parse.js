@@ -225,6 +225,15 @@ class RainbowJsonNode {
         }
         return new Range(this.parent_key_position, new Position(this.parent_key_position.line, this.parent_key_position.character + this.parent_key.length));
     }
+
+    // Returns the full range from parent_key_position (if present) or start_position through end_position, including any colon/whitespace between key and value.
+    getFullRange() {
+        let start = this.parent_key_position !== null ? this.parent_key_position : this.start_position;
+        if (start === null || this.end_position === null) {
+            return null;
+        }
+        return new Range(start, this.end_position);
+    }
 }
 
 class PDAStackFrame {
