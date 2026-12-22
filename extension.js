@@ -30,8 +30,11 @@ let vscode_rbql_script_path = null;
 // This would also allow us to get rid of the dataset selection path entry field in RBQL UI.
 
 
+// TODO support web mode.
+
+
 // Start with rainbow2 because rainbow1 has no color.
-const rainbow_token_types = [/*'rainbow1', */'rainbow2', 'rainbow3', 'rainbow10', 'rainbow8', 'rainbow5', 'rainbow6', 'rainbow9', 'rainbow7'/*, 'rainbow3'*/];
+const rainbow_token_types = ['rainbow2', 'rainbow3', 'rainbow10', 'rainbow8', 'rainbow5', 'rainbow6', 'rainbow9', 'rainbow7'];
 const ambient_token_type = 'rainbow4';
 const all_token_types = rainbow_token_types.concat(['rainbow1', ambient_token_type]);
 const tokens_legend = new vscode.SemanticTokensLegend(all_token_types);
@@ -606,7 +609,7 @@ async function load_resource_file_universal(resource_path) {
 
 function adjust_webview_paths(preview_panel, client_html, paths_list) {
     for (const local_path of paths_list) {
-        let adjusted_webview_url = preview_panel.webview.asWebviewUri(vscode.Uri.joinPath(web_extension_uri, local_path)); // FIXME make sure it works in web mode too.
+        let adjusted_webview_url = preview_panel.webview.asWebviewUri(vscode.Uri.joinPath(web_extension_uri, local_path));
         client_html = client_html.replace(`src="${local_path}"`, `src="${adjusted_webview_url}"`);
     }
     return client_html;
