@@ -22,7 +22,6 @@ let web_extension_uri = null;
 let vscode_rbql_script_path = null;
 
 // TODO:
-// * Python Integration
 // * Show path for jsonl and all autodetected files on hover.
 // * Improve icon/logo
 
