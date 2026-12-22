@@ -1,10 +1,5 @@
 // Json tokens can't span multiple lines so we can tokenize them on line-by-line basis which is nice.
 
-/**
- * @param {boolean} condition
- * @param {string} message
- * @throws {Error}
- */
 function assert(condition, message) {
     if (!condition) {
         throw new Error(`Assertion failed: ${message}`);
@@ -13,11 +8,6 @@ function assert(condition, message) {
 
 // Custom error types
 class JsonTokenizerError extends Error {
-    /**
-     * @param {string} message
-     * @param {number} line_num
-     * @param {number} position
-     */
     constructor(message, line_num, position) {
         super(message);
         this.name = 'JsonTokenizerError';
@@ -27,11 +17,6 @@ class JsonTokenizerError extends Error {
 }
 
 class JsonSyntaxError extends Error {
-    /**
-     * @param {string} message
-     * @param {number} line_num
-     * @param {number} position
-     */
     constructor(message, line_num, position) {
         super(message);
         this.name = 'JsonSyntaxError';
@@ -41,9 +26,6 @@ class JsonSyntaxError extends Error {
 }
 
 class JsonIncompleteError extends Error {
-    /**
-     * @param {string} message
-     */
     constructor(message) {
         super(message);
         this.name = 'JsonIncompleteError';
@@ -51,11 +33,6 @@ class JsonIncompleteError extends Error {
 }
 
 class JsonToken {
-    /**
-     * @param {string} value
-     * @param {number} line_num
-     * @param {number} position
-     */
     constructor(value, line_num, position) {
         this.value = value;
         this.line_num = line_num;
@@ -88,21 +65,18 @@ class JsonToken {
         return this.brace_open || this.brace_close || this.bracket_open || this.bracket_close;
     }
 
-    /**
-     * @param {JsonToken} openToken
-     */
+    // Checks whether this closing delimiter matches the given opening delimiter token.
+    // Signature:
+    // * openToken: JsonToken
     isMatchingClose(openToken) {
         return (this.brace_close && openToken.brace_open) || 
                (this.bracket_close && openToken.bracket_open);
     }
 }
 
-/**
- * @param {string} line
- * @param {number} line_num
- * @param {JsonToken[]} dst_tokens
- * @throws {JsonTokenizerError}
- */
+// Tokenizes a single JSON line and appends the resulting tokens to dst_tokens.
+// Signature:
+// * dst_tokens: JsonToken[]
 function tokenize_json_line_in_place(line, line_num, dst_tokens) {
     let cursor = 0;
     const length = line.length;
@@ -166,11 +140,9 @@ function tokenize_json_line_in_place(line, line_num, dst_tokens) {
     }
 }
 
-/**
- * @param {string} line
- * @param {number|null} [line_num=null]
- * @returns {JsonToken[]}
- */
+// Tokenizes a single JSON line and returns an array of tokens.
+// Signature:
+// * returns: JsonToken[]
 function tokenize_json_line(line, line_num=null) {
     let tokens = []
     tokenize_json_line_in_place(line, line_num, tokens);
@@ -179,10 +151,6 @@ function tokenize_json_line(line, line_num=null) {
 
 
 class Position {
-    /**
-     * @param {number} line
-     * @param {number} character
-     */
     constructor(line, character) {
         this.line = line;
         this.character = character;
@@ -190,10 +158,10 @@ class Position {
 }
 
 class Range {
-    /**
-     * @param {Position} start_position
-     * @param {Position} end_position
-     */
+    // Creates a text range spanning from start_position to end_position.
+    // Signature:
+    // * start_position: Position
+    // * end_position:   Position
     constructor(start_position, end_position) {
         this.start_position = start_position;
         this.end_position = end_position;
@@ -228,13 +196,10 @@ const ARRAY_NODE_TYPE = 'ARRAY';
 const SCALAR_NODE_TYPE = 'SCALAR';
 
 class RainbowJsonNode {
-    /**
-     * @param {string} node_type
-     * @param {string|null} parent_key
-     * @param {Position|null} parent_key_position
-     * @param {number|null} parent_array_index
-     * @param {Position} start_position
-     */
+    // Creates a parsed JSON AST node with its source position metadata.
+    // Signature:
+    // * parent_key_position: Position|null
+    // * start_position:      Position
     constructor(node_type, parent_key, parent_key_position, parent_array_index, start_position) {
         this.node_type = node_type;
         this.parent_key = parent_key; // Key can be null for array or for the root node.
@@ -263,9 +228,9 @@ class RainbowJsonNode {
 }
 
 class PDAStackFrame {
-    /**
-     * @param {RainbowJsonNode} node
-     */
+    // Creates a pushdown-automaton stack frame tracking parse state for a container node.
+    // Signature:
+    // * node: RainbowJsonNode
     constructor(node) {
         this.node = node;
         this.current_nfa_states = [];
@@ -276,10 +241,9 @@ class PDAStackFrame {
 }
 
 class AutomataState {
-    /**
-     * @param {function(PDAStackFrame[], JsonToken): boolean} handler_function
-     * @param {string} error_string
-     */
+    // Creates a parser automaton state pairing a token handler with its expected-token description.
+    // Signature:
+    // * handler_function: function(PDAStackFrame[], JsonToken): boolean
     constructor(handler_function, error_string) {
         this.handler_function = handler_function;
         this.error_string = error_string;
@@ -289,10 +253,10 @@ class AutomataState {
 // Forward declarations - will be defined after all handlers
 let expect_key_state, expect_colon_state, expect_value_state, expect_comma_state, expect_object_end_state, expect_array_end_state;
 
-/**
- * @param {PDAStackFrame[]} pda_stack
- * @param {JsonToken} token
- */
+// Consumes a string key token inside a JSON object and transitions to expect a colon.
+// Signature:
+// * pda_stack: PDAStackFrame[]
+// * token:     JsonToken
 function handle_key_token(pda_stack, token) {
     if (!token.string) {
         return false;
@@ -304,10 +268,10 @@ function handle_key_token(pda_stack, token) {
     return true;
 }
 
-/**
- * @param {PDAStackFrame[]} pda_stack
- * @param {JsonToken} token
- */
+// Consumes a colon token after an object key and transitions to expect a value.
+// Signature:
+// * pda_stack: PDAStackFrame[]
+// * token:     JsonToken
 function handle_colon_token(pda_stack, token) {
     if (!token.colon) {
         return false;
@@ -317,10 +281,10 @@ function handle_colon_token(pda_stack, token) {
     return true;
 }
 
-/**
- * @param {PDAStackFrame[]} pda_stack
- * @param {JsonToken} token
- */
+// Consumes a scalar token (string, number, or constant) and attaches it as a child node.
+// Signature:
+// * pda_stack: PDAStackFrame[]
+// * token:     JsonToken
 function handle_scalar_value(pda_stack, token) {
     if (!token.string && !token.number && !token.constant) {
         return false;
@@ -342,10 +306,10 @@ function handle_scalar_value(pda_stack, token) {
     return true;
 }
 
-/**
- * @param {PDAStackFrame[]} pda_stack
- * @param {JsonToken} token
- */
+// Consumes an opening brace and pushes a new object frame onto the PDA stack.
+// Signature:
+// * pda_stack: PDAStackFrame[]
+// * token:     JsonToken
 function handle_open_brace(pda_stack, token) {
     if (!token.brace_open) {
         return false;
@@ -369,10 +333,10 @@ function handle_open_brace(pda_stack, token) {
     return true;
 }
 
-/**
- * @param {PDAStackFrame[]} pda_stack
- * @param {JsonToken} token
- */
+// Consumes an opening bracket and pushes a new array frame onto the PDA stack.
+// Signature:
+// * pda_stack: PDAStackFrame[]
+// * token:     JsonToken
 function handle_open_bracket(pda_stack, token) {
     if (!token.bracket_open) {
         return false;
@@ -396,10 +360,10 @@ function handle_open_bracket(pda_stack, token) {
     return true;
 }
 
-/**
- * @param {PDAStackFrame[]} pda_stack
- * @param {JsonToken} token
- */
+// Consumes a comma separator and advances the current container to expect the next key or value.
+// Signature:
+// * pda_stack: PDAStackFrame[]
+// * token:     JsonToken
 function handle_comma(pda_stack, token) {
     if (!token.comma) {
         return false;
@@ -414,10 +378,10 @@ function handle_comma(pda_stack, token) {
     return true;
 }
 
-/**
- * @param {PDAStackFrame[]} pda_stack
- * @param {JsonToken} token
- */
+// Consumes a closing brace, records the object's end position, and pops its stack frame.
+// Signature:
+// * pda_stack: PDAStackFrame[]
+// * token:     JsonToken
 function handle_object_end(pda_stack, token) {
     if (!token.brace_close) {
         return false;
@@ -431,10 +395,10 @@ function handle_object_end(pda_stack, token) {
     return true;
 }
 
-/**
- * @param {PDAStackFrame[]} pda_stack
- * @param {JsonToken} token
- */
+// Consumes a closing bracket, records the array's end position, and pops its stack frame.
+// Signature:
+// * pda_stack: PDAStackFrame[]
+// * token:     JsonToken
 function handle_array_end(pda_stack, token) {
     if (!token.bracket_close) {
         return false;
@@ -448,10 +412,10 @@ function handle_array_end(pda_stack, token) {
     return true;
 }
 
-/**
- * @param {PDAStackFrame[]} pda_stack
- * @param {JsonToken} token
- */
+// Attempts to consume any JSON value token (scalar, object start, or array start).
+// Signature:
+// * pda_stack: PDAStackFrame[]
+// * token:     JsonToken
 function handle_value(pda_stack, token) {
     return handle_scalar_value(pda_stack, token) || handle_open_brace(pda_stack, token) || handle_open_bracket(pda_stack, token);
 }
@@ -473,12 +437,10 @@ function generate_error_message(nfa_states) {
     return `Expected ${expected_parts.join(', ')} or ${last}`;
 }
 
-/**
- * @param {JsonToken[]} tokens
- * @param {number} token_idx
- * @returns {[RainbowJsonNode|null, number]}
- * @throws {JsonSyntaxError|JsonIncompleteError}
- */
+// Parses a single complete JSON container record starting at token_idx and returns [node, next_token_idx].
+// Signature:
+// * tokens:  JsonToken[]
+// * returns: [RainbowJsonNode|null, number]
 function consume_json_record(tokens, token_idx) {
     if (token_idx >= tokens.length) {
         return [null, token_idx];
@@ -531,11 +493,6 @@ function consume_json_record(tokens, token_idx) {
 
 
 class CompleteObjectTokenGroup {
-    /**
-     * @param {number} first_token_idx
-     * @param {number} last_token_idx
-     * @param {number} relative_depth
-     */
     constructor(first_token_idx, last_token_idx, relative_depth) {
         this.first_token_idx = first_token_idx;
         this.last_token_idx = last_token_idx;
@@ -544,20 +501,16 @@ class CompleteObjectTokenGroup {
 }
 
 class ObjectGroupStackFrame {
-    /**
-     * @param {number} first_token_idx
-     */
     constructor(first_token_idx) {
         this.first_token_idx = first_token_idx;
         this.complete_children_groups = [];
     }
 }
 
-/**
- * @param {JsonToken[]} tokens
- * @returns {CompleteObjectTokenGroup[]}
- * @throws {JsonSyntaxError}
- */
+// Groups tokens into top-level complete container ranges, preserving complete sub-objects inside incomplete edges.
+// Signature:
+// * tokens:  JsonToken[]
+// * returns: CompleteObjectTokenGroup[]
 function group_tokens_into_full_object_groups(tokens) {
     // In the generic case we can have some trailing lines and some starting lines with incomplete objects.
     // But these first and last incomplete objects can have some child objects fully complete - we need to add those.
@@ -614,12 +567,11 @@ function group_tokens_into_full_object_groups(tokens) {
 }
 
 
-/**
- * @param {string[]} lines
- * @param {number[]} line_nums
- * @returns {RainbowJsonNode[]}
- * @throws {JsonTokenizerError|JsonSyntaxError}
- */
+// Parses all complete JSON container records from the given lines and line numbers.
+// Signature:
+// * lines:     string[]
+// * line_nums: number[]
+// * returns:   RainbowJsonNode[]
 function parse_json_objects(lines, line_nums) {
     // TODO we can probably do all 3 steps in a single pass. Or at least do them in 2 steps.
     let tokens = [];

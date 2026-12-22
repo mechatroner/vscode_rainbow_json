@@ -290,12 +290,14 @@ function push_ambient_tokens_between_positions(document, ambientTokenType, lastP
 }
 
 
-/**
- * @param {string[]} keys_to_highlight - Array of paths like "foo->bar"
- * @param {vscode.SemanticTokensBuilder} builder
- * @param {json_parse.RainbowJsonNode} node
- * @param {vscode.Position} lastPushedPosition
- */
+// Emits a rainbow semantic token for node if its path matches keys_to_highlight, filling preceding gaps with ambient tokens.
+// Signature:
+// * keys_to_highlight:  string[]
+// * builder:            vscode.SemanticTokensBuilder
+// * node:               json_parse.RainbowJsonNode
+// * current_path:       string[]
+// * lastPushedPosition: vscode.Position
+// * ambient_ranges:     vscode.Range[]
 function push_current_node(document, keys_to_highlight, builder, node, current_path, lastPushedPosition, ambient_ranges) {
     let current_path_signature = rainbow_utils.get_path_signature(current_path.slice().reverse());
     let highlight_index = 0;
@@ -325,13 +327,14 @@ function push_current_node(document, keys_to_highlight, builder, node, current_p
     return current_range_end;
 }
 
-/**
- * @param {string[]} keys_to_highlight - Array of paths like "foo->bar"
- * @param {vscode.SemanticTokensBuilder} builder
- * @param {json_parse.RainbowJsonNode} node
- * @param {string} path - Current path
- * @param {vscode.Position} lastPushedPosition - Start position of the range being processed
- */
+// Recursively traverses a parsed JSON node tree and pushes semantic tokens for all matching highlighted keys.
+// Signature:
+// * keys_to_highlight:  string[]
+// * builder:            vscode.SemanticTokensBuilder
+// * node:               json_parse.RainbowJsonNode
+// * path:               string[]
+// * lastPushedPosition: vscode.Position
+// * ambient_ranges:     vscode.Range[]
 function push_node_tokens(document, keys_to_highlight, builder, node, path, lastPushedPosition, ambient_ranges) {
     path = path.slice();
     if (node.parent_key) { // Arrays elements don't have parent_key, so path doesn't change which is exactly what is needed.
