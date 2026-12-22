@@ -225,6 +225,12 @@
                     "default": true,
                     "order": 4,
                     "description": "This hides all other non-rainbow highlighting for the file including built-in bracket nesting level colorization"
+                },
+                "rainbow-json.enable_debug_logging": {
+                    "type": "boolean",
+                    "default": false,
+                    "order": 5,
+                    "description": "Enable debug logging to the rainbow_json_debug_channel output channel"
                 }
             }
         }

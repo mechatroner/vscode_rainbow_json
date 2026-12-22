@@ -30,8 +30,6 @@ let vscode_rbql_script_path = null;
 // This would also allow us to get rid of the dataset selection path entry field in RBQL UI.
 
 
-// FIXME figure out why array_like_object_variable_key_path_1.json is not getting autohighligthed.
-
 // Start with rainbow2 because rainbow1 has no color.
 const rainbow_token_types = [/*'rainbow1', */'rainbow2', 'rainbow3', 'rainbow10', 'rainbow8', 'rainbow5', 'rainbow6', 'rainbow9', 'rainbow7'/*, 'rainbow3'*/];
 const ambient_token_type = 'rainbow4';
@@ -63,7 +61,7 @@ var debug_log_output_channel = null;
 let extension_context = {
     autodetection_temporarily_disabled_for_rbql: false,
     dynamic_dialect_for_next_request: null,
-    logging_enabled: true, // FIXME make configurable in extension params
+    logging_enabled: false,
     logging_next_context_id: 1
 };
 
@@ -1274,6 +1272,17 @@ async function handle_doc_open(vscode_doc) {
 }
 
 
+function update_extension_config() {
+    let config = vscode.workspace.getConfiguration('rainbow-json');
+    let logging_enabled_before = extension_context.logging_enabled;
+    extension_context.logging_enabled = config.get('enable_debug_logging', false);
+    if (extension_context.logging_enabled && !logging_enabled_before) {
+        let log_wrapper = new StackContextLogWrapper('config change');
+        log_wrapper.log_simple_event('logging enabled');
+    }
+}
+
+
 async function activate(context) {
     console.log('Activating Rainbow JSON');
     web_extension_uri = context.extensionUri;
@@ -1287,6 +1296,8 @@ async function activate(context) {
     } catch (_error) {
         console.error('Rainbow JSON: Failed to create output log channel');
     }
+
+    update_extension_config();
 
     wipeout_enforcer_ambient_decoration = vscode.window.createTextEditorDecorationType({ color: new vscode.ThemeColor('editor.foreground') });
 
@@ -1322,6 +1333,7 @@ async function activate(context) {
 
     let doc_open_event = vscode.workspace.onDidOpenTextDocument(handle_doc_open);
     let switch_event = vscode.window.onDidChangeActiveTextEditor(handle_editor_switch);
+    let config_change_event = vscode.workspace.onDidChangeConfiguration(update_extension_config);
 
     context.subscriptions.push(enable_disposable);
     context.subscriptions.push(disable_disposable);
@@ -1329,6 +1341,7 @@ async function activate(context) {
     context.subscriptions.push(rbql_cmd);
     context.subscriptions.push(doc_open_event);
     context.subscriptions.push(switch_event);
+    context.subscriptions.push(config_change_event);
 
     // Need this because "onDidOpenTextDocument()" doesn't get called for the first open document.
     let active_doc = get_active_doc();
