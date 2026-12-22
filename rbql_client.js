@@ -13,7 +13,6 @@ var last_preview_message = null;
 var adjust_join_table_header_callback = null;
 
 var unwrap_input = false; // TODO make this flag a UI checkbox that re-draws preview on click
-var is_single_object = false;
 
 function report_backend_language_change() {
     let backend_language = document.getElementById('select_backend_language').value;
@@ -227,19 +226,6 @@ function clear_history() {
 }
 
 
-function apply_nested_path() {
-    let nested_path_str = document.getElementById('nested_path_input').value;
-    vscode.postMessage({'msg_type': 'new_nested_path', 'nested_path_str': nested_path_str});
-}
-
-
-function handle_nested_path_keydown(event) {
-    if (event.keyCode == 13) {
-        apply_nested_path();
-    }
-}
-
-
 function start_rbql() {
     var rbql_text = document.getElementById('rbql_input').value;
     if (!rbql_text || rbql_running)
@@ -250,9 +236,6 @@ function start_rbql() {
     let pretty_print = document.getElementById('pretty_print').checked;
     let wrap_output = document.getElementById('wrap_output').checked;
     let run_msg = {'msg_type': 'run', 'query': rbql_text, 'backend_language': backend_language, 'unwrap_input': unwrap_input, 'wrap_output': wrap_output, 'pretty_print': pretty_print};
-    if (is_single_object) {
-        run_msg['nested_path_str'] = document.getElementById('nested_path_input').value;
-    }
     vscode.postMessage(run_msg);
 }
 
@@ -274,7 +257,6 @@ function handle_message(msg_event) {
         }
         let pretty_print = message['pretty_print']; // FIXME pass from global state preferences
         let is_array = message['is_array'];
-        is_single_object = message['is_single_object'];
         last_preview_message = message;
         document.getElementById("select_backend_language").value = message['backend_language'];
         assign_backend_lang_selection_title();
@@ -282,9 +264,9 @@ function handle_message(msg_event) {
         unwrap_input = is_array;
         document.getElementById("wrap_output").checked = is_array; // By default wrap output if we unwrap input (which we do for arrays).
         let nested_path_section = document.getElementById("nested_path_section");
-        if (is_single_object) {
+        if (message['is_single_object']) {
             nested_path_section.style.display = 'block';
-            document.getElementById("nested_path_input").value = message['nested_table_path_str'] || '';
+            document.getElementById("nested_path_value").textContent = message['nested_table_path_str'] || '. (root)';
         } else {
             nested_path_section.style.display = 'none';
         }
@@ -310,19 +292,6 @@ function handle_message(msg_event) {
 
     if (message_type == 'navigate') {
         last_preview_message = message;
-        make_preview_table();
-    }
-
-    if (message_type == 'new_nested_samples') {
-        last_preview_message = message;
-        if (!message.preview_sampling_error) {
-            let is_array = message['is_array'];
-            unwrap_input = is_array;
-            document.getElementById("wrap_output").checked = is_array;
-            if (message.hasOwnProperty('nested_table_path_str')) {
-                document.getElementById("nested_path_input").value = message['nested_table_path_str'];
-            }
-        }
         make_preview_table();
     }
 
@@ -395,8 +364,6 @@ function main() {
     document.getElementById("rbql_input").addEventListener("keyup", handle_input_keyup);
     document.getElementById("rbql_input").addEventListener("keydown", handle_input_keydown);
     document.getElementById("udf_button").addEventListener("click", handle_udf_edit);
-    document.getElementById("apply_nested_path_btn").addEventListener("click", apply_nested_path);
-    document.getElementById("nested_path_input").addEventListener("keydown", handle_nested_path_keydown);
     document.getElementById("rbql_input").focus();
 }
 

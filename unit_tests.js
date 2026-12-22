@@ -720,25 +720,6 @@ test('get_path_signature handles empty array', () => {
 });
 
 // Nested path helper tests
-test('parse_nested_path_string_for_rbql_preview_ui handles root, dot paths, brackets, and JSON arrays', () => {
-    assertArraysAreEqual(rainbow_utils.parse_nested_path_string_for_rbql_preview_ui(''), []);
-    assertArraysAreEqual(rainbow_utils.parse_nested_path_string_for_rbql_preview_ui('.'), []);
-    assertArraysAreEqual(rainbow_utils.parse_nested_path_string_for_rbql_preview_ui('records'), ['records']);
-    assertArraysAreEqual(rainbow_utils.parse_nested_path_string_for_rbql_preview_ui('level0.foobar_ds'), ['level0', 'foobar_ds']);
-    assertArraysAreEqual(rainbow_utils.parse_nested_path_string_for_rbql_preview_ui('.level0.foobar_ds.'), ['level0', 'foobar_ds']);
-    assertArraysAreEqual(rainbow_utils.parse_nested_path_string_for_rbql_preview_ui('datasets[2].data'), ['datasets', 2, 'data']);
-    assertArraysAreEqual(rainbow_utils.parse_nested_path_string_for_rbql_preview_ui('datasets.[2].data'), ['datasets', 2, 'data']);
-    assertArraysAreEqual(rainbow_utils.parse_nested_path_string_for_rbql_preview_ui('[0].items'), [0, 'items']);
-    assertArraysAreEqual(rainbow_utils.parse_nested_path_string_for_rbql_preview_ui('["foo.bar", "ds"]'), ['foo.bar', 'ds']);
-    assertArraysAreEqual(rainbow_utils.parse_nested_path_string_for_rbql_preview_ui('[0]'), [0]);
-});
-
-test('parse_nested_path_string_for_rbql_preview_ui rejects malformed subscripts', () => {
-    assertThrows(() => rainbow_utils.parse_nested_path_string_for_rbql_preview_ui('datasets[abc].data'));
-    assertThrows(() => rainbow_utils.parse_nested_path_string_for_rbql_preview_ui('datasets[2.data'));
-    assertThrows(() => rainbow_utils.parse_nested_path_string_for_rbql_preview_ui('datasets]2[.data'));
-});
-
 test('format_nested_path_for_rbql_preview_ui formats simple paths and JSON-encodes special keys', () => {
     assertEquals(rainbow_utils.format_nested_path_for_rbql_preview_ui([]), '');
     assertEquals(rainbow_utils.format_nested_path_for_rbql_preview_ui(null), '');
@@ -746,7 +727,6 @@ test('format_nested_path_for_rbql_preview_ui formats simple paths and JSON-encod
     assertEquals(rainbow_utils.format_nested_path_for_rbql_preview_ui(['level0', 'foobar_ds']), 'level0.foobar_ds');
     assertEquals(rainbow_utils.format_nested_path_for_rbql_preview_ui(['datasets', 2, 'data']), 'datasets[2].data');
     assertEquals(rainbow_utils.format_nested_path_for_rbql_preview_ui(['foo.bar', 'ds']), '["foo.bar","ds"]');
-    assertArraysAreEqual(rainbow_utils.parse_nested_path_string_for_rbql_preview_ui(rainbow_utils.format_nested_path_for_rbql_preview_ui(['foo.bar', 'ds'])), ['foo.bar', 'ds']);
 });
 
 test('descend_into_nested_container descends into arrays and objects and throws on primitives/missing keys', () => {

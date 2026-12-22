@@ -1051,19 +1051,6 @@ async function handle_rbql_client_message(webview, message, integration_test_opt
         await webview.postMessage(protocol_message);
     }
 
-    if (message_type == 'new_nested_path') {
-        let nested_path_str = message['nested_path_str'];
-        let protocol_message = {'msg_type': 'new_nested_samples'};
-        try {
-            rbql_context.nested_table_path_parts = rainbow_utils.parse_nested_path_string_for_rbql_preview_ui(nested_path_str);
-            rbql_context.requested_start_record = 0;
-            sample_preview_records_from_context(rbql_context, protocol_message, preview_window_size);
-        } catch (e) {
-            protocol_message.preview_sampling_error = e.message;
-        }
-        await webview.postMessage(protocol_message);
-    }
-
     if (message_type == 'run') {
         let rbql_query = message['query'];
         let backend_language = message['backend_language'];
@@ -1071,15 +1058,6 @@ async function handle_rbql_client_message(webview, message, integration_test_opt
         let wrap_output = message['wrap_output'];
         let pretty_print = message['pretty_print'];
         let nested_table_path_parts = rbql_context.nested_table_path_parts !== undefined ? rbql_context.nested_table_path_parts : null;
-        if (nested_table_path_parts !== null && message.hasOwnProperty('nested_path_str')) {
-            try {
-                nested_table_path_parts = rainbow_utils.parse_nested_path_string_for_rbql_preview_ui(message['nested_path_str']);
-                rbql_context.nested_table_path_parts = nested_table_path_parts;
-            } catch (e) {
-                await send_report_to_webview(webview, 'Input error', e.message);
-                return;
-            }
-        }
         await update_query_history(rbql_query);
         await run_rbql_query(webview, rbql_context.input_document_path, backend_language, rbql_query, unwrap_input, wrap_output, pretty_print, nested_table_path_parts, integration_test_options);
     }

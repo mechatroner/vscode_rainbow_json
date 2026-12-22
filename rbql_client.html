@@ -146,37 +146,9 @@ table th:first-child, table td:first-child {
     margin-bottom: 10px;
 }
 
-#nested_path_input {
-    margin: 0px;
-    height: 24px !important;
+#nested_path_value {
     font-family: Consolas, Monaco, monospace;
     font-size: 14px !important;
-    padding-left: 4px;
-    background-color: var(--vscode-input-background);
-    caret-color: var(--vscode-input-foreground);
-    color: var(--vscode-input-foreground);
-    display: inline-block;
-    box-sizing: border-box;
-    vertical-align: middle;
-    width: 320px;
-}
-
-#apply_nested_path_btn {
-    margin: 0px;
-    width: 70px;
-    background-color: var(--vscode-button-secondaryBackground);
-    color: var(--vscode-button-secondaryForeground);
-    height: 24px !important;
-    padding: 0px;
-    display: inline-block;
-    outline: none;
-    vertical-align: middle;
-    box-sizing: border-box;
-    border-width: 0px;
-}
-
-#apply_nested_path_btn:hover {
-    background-color: var(--vscode-button-secondaryHoverBackground);
 }
 
 
@@ -425,10 +397,8 @@ table th:first-child, table td:first-child {
         --><button id="rbql_run_btn" title="Run query and open result set in a new tab">Run</button>
     </div>
     <div style="margin-top: 10px;">
-        <div id="nested_path_section">
-            <span class="padded_label" style="padding-left: 0px;">Dataset path:</span><!--
-            --><input type="text" id="nested_path_input" placeholder=". (root) or e.g. data.records"><!--
-            --><button id="apply_nested_path_btn" title="Set nested JSON dataset path for preview and query">Apply</button>
+        <div id="nested_path_section" title="To change the dataset root, right-click a JSON array or object in the editor and select Rainbow JSON -> Use as Dataset Root">
+            <span class="padded_label" style="padding-left: 0px;">Dataset root:</span><span id="nested_path_value"></span>
         </div>
         <div id="pretty_print_section">
             <label style="word-wrap:break-word" title="Adds extra whitespaces for each nested level"><input class="checkbox_input" id="pretty_print" type="checkbox"/>Pretty print</label>
