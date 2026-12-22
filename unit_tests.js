@@ -758,6 +758,50 @@ test('descend_into_nested_container descends into arrays and objects and throws 
     assertThrows(() => rainbow_utils.descend_into_nested_container(root, ['level0', 'meta', 'v']));
 });
 
+test('find_container_path_at_position locates containers on keys, colons, brackets, nested indices, and returns null on scalars', () => {
+    const lines = [
+        '{',
+        '  "first": [',
+        '    {"id": 1, "name": "a"},',
+        '    {"id": 2, "name": "b"}',
+        '  ],',
+        '  "groups": [',
+        '    {"items": [{"x": 10}, {"x": 20}]}',
+        '  ],',
+        '  "kv": {"alice": {"age": 30}},',
+        '  "title": "hello"',
+        '}'
+    ];
+    const line_nums = lines.map((_, idx) => idx);
+    const records = parse_json_objects(lines, line_nums);
+    assertEquals(records.length, 1);
+    const root = records[0];
+
+    // Root opening brace
+    assertArraysAreEqual(rainbow_utils.find_container_path_at_position(root, { line: 0, character: 0 }), []);
+    // Cursor on array key "first"
+    assertArraysAreEqual(rainbow_utils.find_container_path_at_position(root, { line: 1, character: 4 }), ['first']);
+    // Cursor on colon/space between "first" and '['
+    assertArraysAreEqual(rainbow_utils.find_container_path_at_position(root, { line: 1, character: 10 }), ['first']);
+    // Cursor on '[' of "first"
+    assertArraysAreEqual(rainbow_utils.find_container_path_at_position(root, { line: 1, character: 11 }), ['first']);
+    // Cursor on comma after first element inside "first" array
+    assertArraysAreEqual(rainbow_utils.find_container_path_at_position(root, { line: 2, character: 26 }), ['first']);
+    // Cursor on '{' of element 0 inside "first"
+    assertArraysAreEqual(rainbow_utils.find_container_path_at_position(root, { line: 2, character: 4 }), ['first', 0]);
+    // Cursor on scalar key "id" inside element 0 -> null
+    assertEquals(rainbow_utils.find_container_path_at_position(root, { line: 2, character: 6 }), null);
+    // Cursor on scalar value "a" -> null
+    assertEquals(rainbow_utils.find_container_path_at_position(root, { line: 2, character: 23 }), null);
+    // Cursor on nested array key "items" inside groups[0]
+    assertArraysAreEqual(rainbow_utils.find_container_path_at_position(root, { line: 6, character: 7 }), ['groups', 0, 'items']);
+    // Cursor on KV object key "kv"
+    assertArraysAreEqual(rainbow_utils.find_container_path_at_position(root, { line: 8, character: 3 }), ['kv']);
+    // Cursor on top-level scalar "title": "hello" -> null
+    assertEquals(rainbow_utils.find_container_path_at_position(root, { line: 9, character: 4 }), null);
+    assertEquals(rainbow_utils.find_container_path_at_position(root, { line: 9, character: 14 }), null);
+});
+
 // Parse command line arguments
 const args = process.argv.slice(2);
 

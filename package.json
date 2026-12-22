@@ -42,6 +42,11 @@
                 "title": "Toggle Key Highlight"
             },
             {
+                "command": "rainbow-json.UseAsDatasetRoot",
+                "category": "Rainbow JSON",
+                "title": "Use as Dataset Root"
+            },
+            {
                 "command": "rainbow-json.RBQL",
                 "category": "Rainbow JSON",
                 "title": "RBQL Query for JSON"
@@ -58,7 +63,7 @@
                 {
                     "submenu": "rainbow-json.submenu",
                     "group": "rainbow-json",
-                    "when": "resourceLangId == json || resourceLangId == jsonl"
+                    "when": "resourceLangId == json || resourceLangId == jsonl || rainbow-json.isJson"
                 }
             ],
             "rainbow-json.submenu": [
@@ -72,6 +77,10 @@
                 },
                 {
                     "command": "rainbow-json.ToggleKeyHighlight",
+                    "group": "navigation"
+                },
+                {
+                    "command": "rainbow-json.UseAsDatasetRoot",
                     "group": "navigation"
                 }
             ]

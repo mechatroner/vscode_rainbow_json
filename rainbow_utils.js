@@ -156,11 +156,63 @@ function descend_into_nested_container(root_object, nested_table_path_parts) {
 }
 
 
+// FIXME Check if this duplicates other existing code.
+function position_in_range(position, start_pos, end_pos) {
+    if (!start_pos || !end_pos) {
+        return false;
+    }
+    if (position.line < start_pos.line || position.line > end_pos.line) {
+        return false;
+    }
+    if (position.line === start_pos.line && position.character < start_pos.character) {
+        return false;
+    }
+    if (position.line === end_pos.line && position.character > end_pos.character) {
+        return false;
+    }
+    return true;
+}
+
+
+// FIXME Check if this duplicates other existing code.
+// Recursive helper for find_container_path_at_position; returns { path } when position is inside node (with path=null on scalars) or null if outside.
+function find_container_path_at_position_recursive(node, position, current_path) {
+    let full_start = node.parent_key_position !== null ? node.parent_key_position : node.start_position;
+    if (!position_in_range(position, full_start, node.end_position)) {
+        return null;
+    }
+    if (node.node_type === 'SCALAR') {
+        return { path: null };
+    }
+    let next_path = current_path.slice();
+    if (node.parent_key !== null) {
+        next_path.push(JSON.parse(node.parent_key));
+    } else if (node.parent_array_index !== null) {
+        next_path.push(node.parent_array_index);
+    }
+    for (let child of node.children) {
+        let child_result = find_container_path_at_position_recursive(child, position, next_path);
+        if (child_result !== null) {
+            return child_result;
+        }
+    }
+    return { path: next_path };
+}
+
+
+// Finds the unquoted key/index path to the innermost JSON array or object at position, or null if on a scalar or outside node.
+function find_container_path_at_position(node, position) {
+    let result = find_container_path_at_position_recursive(node, position, []);
+    return result ? result.path : null;
+}
+
+
 module.exports = {
     get_default_js_udf_content,
     get_default_python_udf_content,
     get_path_signature,
     parse_nested_path_string_for_rbql_preview_ui,
     format_nested_path_for_rbql_preview_ui,
-    descend_into_nested_container
+    descend_into_nested_container,
+    find_container_path_at_position
 };

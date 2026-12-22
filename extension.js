@@ -14,7 +14,7 @@ const autodetect_json_dataset = require('./autodetect_json_dataset');
 
 let rainbow_token_event = null;
 
-let per_doc_dataset = new Map(); // Stores per-doc { has_dataset, keys_to_highlight } where keys_to_highlight holds reversed (leaf->root) key paths.
+let per_doc_dataset = new Map(); // Stores per-doc { is_json, has_dataset, dataset_path, keys_to_highlight } where keys_to_highlight holds reversed (leaf->root) key paths.
 let rbql_status_bar_button = null;
 
 let client_html_template = null;
@@ -397,9 +397,15 @@ function hide_rbql_status_bar_button() {
 }
 
 
-function update_rbql_status_bar_button(vscode_doc, logging_context_id=null) {
+function set_is_json_context(is_json) {
+    vscode.commands.executeCommand('setContext', 'rainbow-json.isJson', is_json);
+}
+
+
+function update_active_doc_ui(vscode_doc, logging_context_id=null) {
     if (!is_eligible_doc(vscode_doc) || !is_supported_language(vscode_doc.languageId)) {
         hide_rbql_status_bar_button();
+        set_is_json_context(false);
         return;
     }
     // Documents already loaded before activation completes (e.g. split panes on startup or opening
@@ -409,6 +415,7 @@ function update_rbql_status_bar_button(vscode_doc, logging_context_id=null) {
         autodetect_and_cache_highlight_keys(vscode_doc, logging_context_id);
     }
     let doc_dataset = per_doc_dataset.get(vscode_doc.fileName);
+    set_is_json_context(Boolean(doc_dataset && doc_dataset.is_json));
     if (doc_dataset && doc_dataset.has_dataset) {
         show_rbql_status_bar_button();
     } else {
@@ -436,6 +443,10 @@ class RainbowTokenProvider {
         // Early return if no non-null keys to highlight
         if (!keys_to_highlight.length || keys_to_highlight.every(k => k === null)) {
             console.log('No keys to highlight found.');
+            let active_editor = get_active_editor();
+            if (active_editor && active_editor.document === document && wipeout_enforcer_ambient_decoration) {
+                active_editor.setDecorations(wipeout_enforcer_ambient_decoration, []);
+            }
             return builder.build();
         }
 
@@ -556,7 +567,7 @@ function toggle_key_highlight(document, key_path) {
     let reversed_path = key_path.slice().reverse();
 
     if (!per_doc_dataset.has(document.fileName)) {
-        per_doc_dataset.set(document.fileName, { has_dataset: false, keys_to_highlight: [] });
+        per_doc_dataset.set(document.fileName, { is_json: true, has_dataset: false, dataset_path: null, keys_to_highlight: [] });
     }
 
     let keys_list = per_doc_dataset.get(document.fileName).keys_to_highlight;
@@ -631,7 +642,12 @@ function sample_preview_records_from_context(rbql_context, dst_message, preview_
     }
 
     if (rbql_context.nested_table_path_parts === undefined) {
-        rbql_context.nested_table_path_parts = parsed_doc.default_nested_path;
+        let doc_dataset = per_doc_dataset.get(rbql_context.input_document_path);
+        if (parsed_doc.is_single_object && doc_dataset && doc_dataset.has_dataset && doc_dataset.dataset_path !== null) {
+            rbql_context.nested_table_path_parts = doc_dataset.dataset_path;
+        } else {
+            rbql_context.nested_table_path_parts = parsed_doc.default_nested_path;
+        }
     }
 
     dst_message.is_single_object = parsed_doc.is_single_object;
@@ -1148,6 +1164,16 @@ function is_eligible_doc(vscode_doc) {
 }
 
 
+function is_json_container(val) {
+    return val !== null && val === Object(val);
+}
+
+
+function is_string_path_part(part) {
+    return typeof part === 'string';
+}
+
+
 function autodetect_dataset(doc_text, min_dataset_size, min_keys_count=2) {
     let single_object_root = null;
     let single_object = true;
@@ -1157,28 +1183,33 @@ function autodetect_dataset(doc_text, min_dataset_size, min_keys_count=2) {
         single_object = false;
     }
     if (single_object) {
+        if (!is_json_container(single_object_root)) {
+            return [/*is_single_object=*/true, null, null, /*is_json=*/false];
+        }
         let dataset_path = autodetect_json_dataset.autodetect_dataset(single_object_root, min_dataset_size, min_keys_count);
         if (dataset_path === null) {
-            return [/*is_single_object=*/true, null, null];
+            return [/*is_single_object=*/true, null, null, /*is_json=*/true];
         }
         let dataset_records = single_object_root;
         for (let part of dataset_path) {
             dataset_records = dataset_records[part];
         }
         assert(Array.isArray(dataset_records));
-        return [/*is_single_object=*/true, dataset_path, dataset_records];
+        return [/*is_single_object=*/true, dataset_path, dataset_records, /*is_json=*/true];
     }
     let records = parse_json_string_as_stream(doc_text);
+    let is_json = records.some(is_json_container);
     let dataset_path = autodetect_json_dataset.autodetect_dataset(records, min_dataset_size, min_keys_count);
     if (dataset_path === null) {
-        return [/*is_single_object=*/false, null, null];
+        return [/*is_single_object=*/false, null, null, is_json];
     }
-    return [/*is_single_object=*/false, null, records];
+    return [/*is_single_object=*/false, null, records, /*is_json=*/true];
 }
 
 
 function build_reversed_quoted_key_path(dataset_path, key_path) {
-    let full_path = dataset_path ? dataset_path.concat(key_path) : key_path;
+    let dataset_key_parts = dataset_path ? dataset_path.filter(is_string_path_part) : [];
+    let full_path = dataset_key_parts.concat(key_path);
     let quoted_path = [];
     for (let part of full_path) {
         quoted_path.push(JSON.stringify(part));
@@ -1209,17 +1240,18 @@ function autodetect_and_cache_highlight_keys(document, logging_context_id=null) 
     let is_single_object = false;
     let dataset_path = null;
     let dataset_records = null;
+    let is_json = false;
     try {
-        [is_single_object, dataset_path, dataset_records] = autodetect_dataset(doc_text, min_dataset_size, min_keys_count);
+        [is_single_object, dataset_path, dataset_records, is_json] = autodetect_dataset(doc_text, min_dataset_size, min_keys_count);
     } catch (e) {
         log_wrapper.log_doc_event(`abort: failed to parse document: ${e}`, document);
-        per_doc_dataset.set(document.fileName, { has_dataset: false, keys_to_highlight: [] });
+        per_doc_dataset.set(document.fileName, { is_json: false, has_dataset: false, dataset_path: null, keys_to_highlight: [] });
         return;
     }
 
     if (!dataset_records) {
-        log_wrapper.log_doc_event('no json dataset detected', document);
-        per_doc_dataset.set(document.fileName, { has_dataset: false, keys_to_highlight: [] });
+        log_wrapper.log_doc_event(`no json dataset detected (is_json=${is_json})`, document);
+        per_doc_dataset.set(document.fileName, { is_json: is_json, has_dataset: false, dataset_path: null, keys_to_highlight: [] });
         return;
     }
 
@@ -1228,7 +1260,77 @@ function autodetect_and_cache_highlight_keys(document, logging_context_id=null) 
     log_wrapper.log_doc_event(`number of frequent keys found in dataset: ${top_key_paths.length}`, document);
 
     let keys_to_highlight = top_key_paths.map(build_reversed_quoted_key_path.bind(null, dataset_path));
-    per_doc_dataset.set(document.fileName, { has_dataset: true, keys_to_highlight: keys_to_highlight });
+    per_doc_dataset.set(document.fileName, { is_json: true, has_dataset: true, dataset_path: dataset_path, keys_to_highlight: keys_to_highlight });
+}
+
+
+function use_as_dataset_root() {
+    let log_wrapper = new StackContextLogWrapper('use as dataset root');
+    let editor = vscode.window.activeTextEditor;
+    if (!editor) {
+        vscode.window.showErrorMessage('No active editor');
+        return;
+    }
+    let document = editor.document;
+    if (!is_eligible_doc(document) || !is_supported_language(document.languageId)) {
+        vscode.window.showErrorMessage('Not a JSON file');
+        return;
+    }
+
+    let root_object = null;
+    try {
+        root_object = JSON.parse(document.getText());
+    } catch (e) {
+        vscode.window.showErrorMessage('Use as Dataset Root is only supported for single-object JSON files');
+        return;
+    }
+    if (!is_json_container(root_object)) {
+        vscode.window.showErrorMessage('Use as Dataset Root is only supported for single-object JSON files');
+        return;
+    }
+
+    let [lines, line_nums] = parse_document_range(vscode, document, new vscode.Range(0, 0, document.lineCount, 0));
+    let records = null;
+    try {
+        records = json_parse.parse_json_objects(lines, line_nums);
+    } catch (e) {
+        vscode.window.showErrorMessage(`Failed to parse JSON document: ${e.message}`);
+        return;
+    }
+    if (!records || records.length !== 1) {
+        vscode.window.showErrorMessage('Use as Dataset Root is only supported for single-object JSON files');
+        return;
+    }
+
+    let target_path = rainbow_utils.find_container_path_at_position(records[0], editor.selection.active);
+    if (target_path === null) {
+        vscode.window.showErrorMessage('Place cursor on a JSON array or object to use as dataset root');
+        return;
+    }
+
+    let target_container = null;
+    try {
+        target_container = rainbow_utils.descend_into_nested_container(root_object, target_path);
+    } catch (e) {
+        vscode.window.showErrorMessage(e.message);
+        return;
+    }
+
+    let keys_to_highlight = [];
+    if (Array.isArray(target_container)) {
+        let config = vscode.workspace.getConfiguration('rainbow-json');
+        let min_frequency = config.get('autohighlight_key_frequency', 2);
+        let min_keys_count = config.get('autohighlight_min_keys_count', 2);
+        let max_keys_count = config.get('autohighlight_max_keys_count', 5);
+        max_keys_count = Math.min(max_keys_count, rainbow_token_types.length);
+        let top_key_paths = autodetect_json_dataset.get_top_keys_to_highlight(target_container, min_frequency, min_keys_count, max_keys_count);
+        keys_to_highlight = top_key_paths.map(build_reversed_quoted_key_path.bind(null, target_path));
+    }
+
+    log_wrapper.log_doc_event(`dataset root selected: path=${JSON.stringify(target_path)}, keys=${keys_to_highlight.length}`, document);
+    per_doc_dataset.set(document.fileName, { is_json: true, has_dataset: true, dataset_path: target_path, keys_to_highlight: keys_to_highlight });
+    enable_dynamic_semantic_tokenization();
+    update_active_doc_ui(document, log_wrapper.context_id);
 }
 
 
@@ -1239,7 +1341,7 @@ function handle_editor_switch(editor) {
     // When the file is larger than 50MB, editor and active_doc are null/undefined.
     let active_doc = editor ? editor.document : null;
     log_wrapper.log_doc_event('editor switch', active_doc);
-    update_rbql_status_bar_button(active_doc, log_wrapper.context_id);
+    update_active_doc_ui(active_doc, log_wrapper.context_id);
 }
 
 
@@ -1259,6 +1361,7 @@ async function handle_doc_open(vscode_doc) {
         log_wrapper.log_simple_event(`abort: ineligible language id: ${vscode_doc.languageId}`);
         if (is_active_doc(vscode_doc)) {
             hide_rbql_status_bar_button();
+            set_is_json_context(false);
         }
         return;
     }
@@ -1269,7 +1372,7 @@ async function handle_doc_open(vscode_doc) {
     }
 
     if (is_active_doc(vscode_doc)) {
-        update_rbql_status_bar_button(vscode_doc, log_wrapper.context_id);
+        update_active_doc_ui(vscode_doc, log_wrapper.context_id);
     }
 
     log_wrapper.log_simple_event('finishing');
@@ -1313,6 +1416,7 @@ async function activate(context) {
         disable_dynamic_semantic_tokenization();
     });
     let rbql_cmd = vscode.commands.registerCommand('rainbow-json.RBQL', edit_rbql);
+    let use_as_dataset_root_disposable = vscode.commands.registerCommand('rainbow-json.UseAsDatasetRoot', use_as_dataset_root);
     let toggle_key_disposable = vscode.commands.registerCommand('rainbow-json.ToggleKeyHighlight', () => {
         let log_wrapper = new StackContextLogWrapper('toggle key highlight');
         let editor = vscode.window.activeTextEditor;
@@ -1321,7 +1425,7 @@ async function activate(context) {
             return;
         }
         let document = editor.document;
-        if (document.languageId !== 'json' && document.languageId !== 'jsonl') {
+        if (!is_supported_language(document.languageId)) {
             vscode.window.showErrorMessage('Not a JSON file');
             return;
         }
@@ -1342,6 +1446,7 @@ async function activate(context) {
     context.subscriptions.push(enable_disposable);
     context.subscriptions.push(disable_disposable);
     context.subscriptions.push(toggle_key_disposable);
+    context.subscriptions.push(use_as_dataset_root_disposable);
     context.subscriptions.push(rbql_cmd);
     context.subscriptions.push(doc_open_event);
     context.subscriptions.push(switch_event);
