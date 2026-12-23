@@ -1,0 +1,149 @@
+'use strict';
+
+const assert = require('assert');
+const vscode = require('vscode');
+
+const EXTENSION_ID = 'mechatroner.rainbow-json';
+const AMBIENT_TOKEN_TYPE = 'rainbow4';
+
+
+function sleep(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+
+function log_message(msg) {
+    console.log('###RAINBOW_JSON_INTEGRATION_TEST### ' + msg);
+}
+
+
+function decode_semantic_tokens(data, token_types) {
+    let result = [];
+    let line = 0;
+    let start = 0;
+    for (let i = 0; i + 4 < data.length; i += 5) {
+        let delta_line = data[i];
+        let delta_start = data[i + 1];
+        let length = data[i + 2];
+        let token_type_idx = data[i + 3];
+        if (delta_line > 0) {
+            line += delta_line;
+            start = delta_start;
+        } else {
+            start += delta_start;
+        }
+        result.push({
+            line: line,
+            start: start,
+            length: length,
+            type: token_types[token_type_idx]
+        });
+    }
+    return result;
+}
+
+
+async function wait_for_extension_active(timeout_ms=5000) {
+    let ext = vscode.extensions.getExtension(EXTENSION_ID);
+    assert(ext, `Extension ${EXTENSION_ID} not found`);
+    let deadline = Date.now() + timeout_ms;
+    while (!ext.isActive && Date.now() < deadline) {
+        await sleep(50);
+    }
+    assert(ext.isActive, `Extension ${EXTENSION_ID} did not activate within ${timeout_ms}ms`);
+}
+
+
+async function get_semantic_tokens_for_doc(doc, timeout_ms=5000) {
+    let full_range = new vscode.Range(0, 0, doc.lineCount - 1, doc.lineAt(doc.lineCount - 1).text.length);
+    let deadline = Date.now() + timeout_ms;
+    let legend = null;
+    while (Date.now() < deadline) {
+        legend = await vscode.commands.executeCommand('vscode.provideDocumentRangeSemanticTokensLegend', doc.uri);
+        if (legend && legend.tokenTypes && legend.tokenTypes.indexOf('rainbow2') !== -1) {
+            break;
+        }
+        await sleep(50);
+    }
+    assert(legend && legend.tokenTypes && legend.tokenTypes.indexOf('rainbow2') !== -1, 'Rainbow JSON semantic tokens legend was not registered');
+
+    let semantic_tokens = await vscode.commands.executeCommand('vscode.provideDocumentRangeSemanticTokens', doc.uri, full_range);
+    if (!semantic_tokens || !semantic_tokens.data) {
+        return [];
+    }
+    return decode_semantic_tokens(semantic_tokens.data, legend.tokenTypes);
+}
+
+
+async function test_autodetect_single_object_json(test_folder_uri) {
+    log_message('Testing autodetection on orders_dataset.json');
+    let uri = vscode.Uri.joinPath(test_folder_uri, 'json_files', 'orders_dataset.json');
+    let doc = await vscode.workspace.openTextDocument(uri);
+    await vscode.window.showTextDocument(doc);
+    await wait_for_extension_active();
+
+    let tokens = await get_semantic_tokens_for_doc(doc);
+    let rainbow_tokens = tokens.filter(t => t.type !== AMBIENT_TOKEN_TYPE);
+    assert.strictEqual(rainbow_tokens.length, 16, `Expected 16 highlighted tokens (4 orders x 4 keys), got ${rainbow_tokens.length}`);
+
+    // All highlighted keys must be inside the "orders" array (lines 4..7), never on top-level metadata (lines 1..2).
+    for (let tok of rainbow_tokens) {
+        assert(tok.line >= 4 && tok.line <= 7, `Unexpected highlight outside dataset on line ${tok.line}`);
+    }
+    let distinct_types = new Set(rainbow_tokens.map(t => t.type));
+    assert.strictEqual(distinct_types.size, 4, `Expected 4 distinct rainbow token types, got ${distinct_types.size}`);
+    log_message('PASS: orders_dataset.json autodetected and highlighted');
+}
+
+
+async function test_autodetect_plaintext_jsonl(test_folder_uri) {
+    log_message('Testing autodetection on plaintext events_stream.txt');
+    let uri = vscode.Uri.joinPath(test_folder_uri, 'json_files', 'events_stream.txt');
+    let doc = await vscode.workspace.openTextDocument(uri);
+    assert.strictEqual(doc.languageId, 'plaintext');
+    await vscode.window.showTextDocument(doc);
+    await wait_for_extension_active();
+
+    let tokens = await get_semantic_tokens_for_doc(doc);
+    let rainbow_tokens = tokens.filter(t => t.type !== AMBIENT_TOKEN_TYPE);
+    assert.strictEqual(rainbow_tokens.length, 16, `Expected 16 highlighted tokens (4 JSONL records x 4 keys), got ${rainbow_tokens.length}`);
+    let distinct_types = new Set(rainbow_tokens.map(t => t.type));
+    assert.strictEqual(distinct_types.size, 4, `Expected 4 distinct rainbow token types, got ${distinct_types.size}`);
+    log_message('PASS: events_stream.txt plaintext JSONL autodetected and highlighted');
+}
+
+
+async function test_no_autodetect_for_config_json(test_folder_uri) {
+    log_message('Testing non-dataset config_no_dataset.json');
+    let uri = vscode.Uri.joinPath(test_folder_uri, 'json_files', 'config_no_dataset.json');
+    let doc = await vscode.workspace.openTextDocument(uri);
+    await vscode.window.showTextDocument(doc);
+    await wait_for_extension_active();
+
+    let tokens = await get_semantic_tokens_for_doc(doc);
+    let rainbow_tokens = tokens.filter(t => t.type !== AMBIENT_TOKEN_TYPE);
+    assert.strictEqual(rainbow_tokens.length, 0, `Expected 0 highlighted tokens for non-dataset JSON, got ${rainbow_tokens.length}`);
+    log_message('PASS: config_no_dataset.json produced no autodetected highlights');
+}
+
+
+async function run() {
+    try {
+        log_message('Starting Rainbow JSON integration tests');
+        assert(vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length === 1, 'Expected test.code-workspace with 1 workspace folder');
+        let test_folder_uri = vscode.workspace.workspaceFolders[0].uri;
+
+        await test_autodetect_single_object_json(test_folder_uri);
+        await test_autodetect_plaintext_jsonl(test_folder_uri);
+        await test_no_autodetect_for_config_json(test_folder_uri);
+
+        log_message('All Rainbow JSON integration tests passed!');
+    } catch (e) {
+        log_message('Error: integration tests failed:');
+        log_message(String(e));
+        log_message(String(e.stack));
+        throw e;
+    }
+}
+
+exports.run = run;

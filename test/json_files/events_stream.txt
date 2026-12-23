@@ -1,0 +1,4 @@
+{"ts": "2026-12-22T10:00:01Z", "level": "INFO", "service": "auth", "msg": "login ok"}
+{"ts": "2026-12-22T10:00:02Z", "level": "WARN", "service": "billing", "msg": "retry scheduled"}
+{"ts": "2026-12-22T10:00:03Z", "level": "ERROR", "service": "auth", "msg": "token expired"}
+{"ts": "2026-12-22T10:00:04Z", "level": "INFO", "service": "search", "msg": "index ready"}

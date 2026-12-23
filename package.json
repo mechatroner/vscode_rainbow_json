@@ -244,7 +244,10 @@
             }
         }
     },
-    "scripts": {},
+    "scripts": {
+        "test": "node ./test/runTest.js",
+        "unit-test": "node ./unit_tests.js"
+    },
     "devDependencies": {
         "@eslint/js": "^10.0.1",
         "@stylistic/eslint-plugin": "^2.9.0",
