@@ -242,7 +242,6 @@ function start_rbql() {
 
 function handle_message(msg_event) {
     var message = msg_event.data;
-    console.log('message received at client: ' + JSON.stringify(msg_event));
     let message_type = message['msg_type'];
 
     if (message_type == 'handshake') {

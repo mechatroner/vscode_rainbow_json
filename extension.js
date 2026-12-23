@@ -435,7 +435,6 @@ class RainbowTokenProvider {
 
         // Early return if no non-null keys to highlight
         if (!keys_to_highlight.length || keys_to_highlight.every(k => k === null)) {
-            console.log('No keys to highlight found.');
             let active_editor = get_active_editor();
             if (active_editor && active_editor.document === document && wipeout_enforcer_ambient_decoration) {
                 active_editor.setDecorations(wipeout_enforcer_ambient_decoration, []);
@@ -480,7 +479,6 @@ class RainbowTokenProvider {
 function enable_dynamic_semantic_tokenization() {
     // Some themes can disable semantic highlighting e.g. "Tokyo Night" https://marketplace.visualstudio.com/items?itemName=enkia.tokyo-night, so we explicitly override the default setting in "configurationDefaults" section of package.json.
     // Conflict with some other extensions might also cause semantic highlighting to completely fail (although this could be caused by the theme issue described above), see https://github.com/mechatroner/vscode_rainbow_csv/issues/149.
-    console.log('Enabling dynamic semantic tokenization');
     let token_provider = new RainbowTokenProvider();
     if (rainbow_token_event !== null) {
         rainbow_token_event.dispose();
@@ -488,12 +486,10 @@ function enable_dynamic_semantic_tokenization() {
     // TODO handle jsonc - needs parser adjustment. Also add jsonc to "configurationDefaults":"editor.semanticHighlighting.enabled" list.
     let document_selector = [{ language: "json" }, { language: "jsonl" }, { language: "plaintext" }];
     rainbow_token_event = vscode.languages.registerDocumentRangeSemanticTokensProvider(document_selector, token_provider, tokens_legend);
-    console.log('Dynamic semantic tokenization enabled');
 }
 
 
 function disable_dynamic_semantic_tokenization() {
-    console.log('Disabling dynamic semantic tokenization');
     if (rainbow_token_event !== null) {
         rainbow_token_event.dispose();
         rainbow_token_event = null;
@@ -536,8 +532,7 @@ function get_key_path_at_cursor(document, position) {
     let records;
     try {
         records = json_parse.parse_json_objects(lines, line_nums);
-    } catch (e) {
-        console.log('JSON parsing error:', e.message);
+    } catch (_e) {
         return null;
     }
 
@@ -572,7 +567,6 @@ function toggle_key_highlight(document, key_path) {
     if (existing_index !== -1) {
         // Remove key by replacing it with null instead of removing from the list - this preserves consistency of color mapping for other keys.
         keys_list[existing_index] = null;
-        console.log(`Removed highlight for key: ${rainbow_utils.get_path_signature(key_path)}`);
     } else {
         let first_null_index = 0;
         while (first_null_index < keys_list.length) {
@@ -589,7 +583,6 @@ function toggle_key_highlight(document, key_path) {
         } else {
             keys_list.push(reversed_path);
         }
-        console.log(`Added highlight for key: ${rainbow_utils.get_path_signature(key_path)}`);
     }
 
     // Trigger re-tokenization by refreshing semantic tokens
@@ -1362,7 +1355,6 @@ function update_extension_config() {
 
 
 async function activate(context) {
-    console.log('Activating Rainbow JSON');
     web_extension_uri = context.extensionUri;
     global_state = context.globalState;
     if (!is_web_ext && context.asAbsolutePath) {
