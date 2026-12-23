@@ -194,6 +194,36 @@ async function test_rbql_python(test_folder_uri) {
 }
 
 
+async function test_disable_highlighting(test_folder_uri) {
+    log_message('Testing Disable Highlighting on orders_dataset.json');
+    let uri = vscode.Uri.joinPath(test_folder_uri, 'json_files', 'orders_dataset.json');
+    let doc = await vscode.workspace.openTextDocument(uri);
+    await vscode.window.showTextDocument(doc);
+    await wait_for_extension_active();
+
+    let tokens_before = await get_semantic_tokens_for_doc(doc);
+    let rainbow_before = tokens_before.filter(t => t.type !== AMBIENT_TOKEN_TYPE);
+    let metadata_ambient_before = tokens_before.filter(t => t.type === AMBIENT_TOKEN_TYPE && (t.line === 1 || t.line === 2));
+    assert.strictEqual(rainbow_before.length, 16, `Expected 16 highlighted tokens before disable, got ${rainbow_before.length}`);
+    assert(metadata_ambient_before.length >= 2, `Expected ambient tokens greying out metadata lines 1-2 before disable, got ${metadata_ambient_before.length}`);
+    await sleep(1500);
+
+    await vscode.commands.executeCommand('rainbow-json.Disable');
+    await sleep(300);
+
+    let full_range = new vscode.Range(0, 0, doc.lineCount - 1, doc.lineAt(doc.lineCount - 1).text.length);
+    let legend_after = await vscode.commands.executeCommand('vscode.provideDocumentRangeSemanticTokensLegend', doc.uri);
+    let has_rainbow_legend = Boolean(legend_after && legend_after.tokenTypes && legend_after.tokenTypes.indexOf('rainbow2') !== -1);
+    assert.strictEqual(has_rainbow_legend, false, 'Rainbow JSON semantic tokens provider should be disposed after Disable');
+
+    let tokens_after = await vscode.commands.executeCommand('vscode.provideDocumentRangeSemanticTokens', doc.uri, full_range);
+    let token_count_after = (tokens_after && tokens_after.data) ? tokens_after.data.length : 0;
+    assert.strictEqual(token_count_after, 0, `Expected 0 semantic tokens after Disable so default syntax returns, got ${token_count_after}`);
+    log_message('PASS: Disable Highlighting removed rainbow and ambient tokens');
+    await sleep(1500);
+}
+
+
 async function run() {
     try {
         log_message('Starting Rainbow JSON integration tests');
@@ -205,6 +235,7 @@ async function run() {
         await test_no_autodetect_for_config_json(test_folder_uri);
         await test_rbql_js(test_folder_uri);
         await test_rbql_python(test_folder_uri);
+        await test_disable_highlighting(test_folder_uri);
 
         log_message('All Rainbow JSON integration tests passed!');
     } catch (e) {
