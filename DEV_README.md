@@ -1,8 +1,7 @@
 # Developer Guide
 
 ## Pre-publishing checklist
-* Run unit tests: `node ./unit_tests.js`
-* Run integration tests: `node ./test/runTest.js`
+* Run unit + integration tests: `node ./test/runTest.js` (or `npm test`)
 * Run linter (if devDependencies are installed): `npx eslint extension.js rainbow_utils.js json_parse.js autodetect_json_dataset.js rbql_client.js`
 * Check what files will be packaged in the VSIX: `npx @vscode/vsce ls`
 * Verify `version` in `package.json` and the latest entry in `CHANGELOG.md` are up to date.
@@ -24,7 +23,7 @@ node ./unit_tests.js
 ```bash
 node ./test/runTest.js
 ```
-(Or `npm test`.)
+(Or `npm test`. Runs `unit_tests.js` first and aborts before launching VS Code if any unit test fails.)
 
 * Requires no extra npm dependencies — launches your locally installed VS Code binary in an isolated temporary `--user-data-dir` and `--extensions-dir`.
 * Override the VS Code executable path if needed: `VSCODE_BIN=/path/to/code node ./test/runTest.js`

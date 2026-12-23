@@ -42,8 +42,28 @@ function find_vscode_executable() {
 }
 
 
+function run_unit_tests(extension_development_path) {
+    let unit_tests_path = path.join(extension_development_path, 'unit_tests.js');
+    console.log(`Running unit tests: ${unit_tests_path}`);
+    let result = child_process.spawnSync(process.execPath, [unit_tests_path, '-f'], {
+        cwd: extension_development_path,
+        stdio: 'inherit'
+    });
+    if (result.error) {
+        console.error(`Failed to run unit tests: ${result.error.message}`);
+        process.exit(1);
+    }
+    if (result.status !== 0) {
+        console.error('Unit tests failed, aborting integration tests.');
+        process.exit(result.status === null ? 1 : result.status);
+    }
+}
+
+
 function main() {
     let extension_development_path = path.resolve(__dirname, '..');
+    run_unit_tests(extension_development_path);
+
     let test_workspace = path.resolve(__dirname, 'test.code-workspace');
     let extension_tests_path = path.resolve(__dirname, 'suite', 'index');
 
