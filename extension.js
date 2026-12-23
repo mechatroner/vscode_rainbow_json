@@ -27,9 +27,6 @@ let vscode_rbql_script_path = null;
 
 // TODO Show path for jsonl and all autodetected files on hover.
 
-// TODO: add feature -> use this object as dataset root on right click (for arrays only?) - it should highlight the most frequent keys and set it as default for RBQL.
-// This would also allow us to get rid of the dataset selection path entry field in RBQL UI.
-
 
 // TODO support web mode.
 
