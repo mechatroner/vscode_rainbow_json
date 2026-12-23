@@ -11,7 +11,7 @@ function get_default_js_udf_content() {
     // }
     //
     // Functions defined in this file can be used in RBQL queries e.g.
-    // SELECT foo(a1), a2 WHERE foo(a3) != 'foo 5' LIMIT 10
+    // SELECT foo(a.bar), a.baz WHERE foo(a.qux) != 'foo 5' LIMIT 10
     //
     // Don't forget to save this file after editing!
     //
@@ -29,7 +29,7 @@ function get_default_python_udf_content() {
     #
     #
     # Functions defined in this file can be used in RBQL queries e.g.
-    # SELECT foo(a1), a2 WHERE foo(a3) != 'foo 5' LIMIT 10
+    # SELECT foo(a.bar), a.baz WHERE foo(a.qux) != 'foo 5' LIMIT 10
     #
     # Don't forget to save this file after editing!
     #

@@ -332,9 +332,9 @@ function assign_backend_lang_selection_title() {
     let select_backend_element = document.getElementById('select_backend_language');
     let backend_language = select_backend_element.value;
     if (backend_language == 'js') {
-        select_backend_element.title = 'Allows to use JS expressions such as: `Math.sqrt(a1)`, `a2.substring(1, 5)`, `a3.toUpperCase()`, etc';
+        select_backend_element.title = 'Allows to use JS expressions such as: `Math.sqrt(a.foo)`, `a.bar.substring(1, 5)`, `a.baz.toUpperCase()`, etc';
     } else {
-        select_backend_element.title = 'Allows to use Python expressions such as: `math.sqrt(float(a1))`, `a2[1:5]`, `a3.upper()`, etc';
+        select_backend_element.title = 'Allows to use Python expressions such as: `math.sqrt(a.foo)`, `a.bar[1:5]`, `a.baz.upper()`, etc';
     }
 }
 
