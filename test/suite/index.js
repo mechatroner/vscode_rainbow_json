@@ -130,6 +130,70 @@ async function test_no_autodetect_for_config_json(test_folder_uri) {
 }
 
 
+async function wait_for_new_result_editor(original_uri, timeout_ms=10000) {
+    let deadline = Date.now() + timeout_ms;
+    while (Date.now() < deadline) {
+        let editor = vscode.window.activeTextEditor;
+        if (editor && editor.document && editor.document.uri.toString() !== original_uri.toString() && editor.document.getText().trim().length > 0) {
+            return editor.document;
+        }
+        await sleep(100);
+    }
+    assert.fail(`Timed out waiting for RBQL result document after ${timeout_ms}ms`);
+}
+
+
+async function test_rbql_js(test_folder_uri) {
+    log_message('Testing RBQL with JS backend on orders_dataset.json');
+    let uri = vscode.Uri.joinPath(test_folder_uri, 'json_files', 'orders_dataset.json');
+    let doc = await vscode.workspace.openTextDocument(uri);
+    await vscode.window.showTextDocument(doc);
+    await wait_for_extension_active();
+
+    let test_task = {
+        rbql_backend: 'js',
+        rbql_query: "SELECT a.customer.toUpperCase() AS name, Math.round(a.total) AS rounded WHERE a.status == 'shipped' ORDER BY a.total DESC",
+        integration_test_delay: 1500
+    };
+    await vscode.commands.executeCommand('rainbow-json.RBQL', test_task);
+
+    let result_doc = await wait_for_new_result_editor(uri);
+    let parsed_rows = JSON.parse(result_doc.getText());
+    assert.deepStrictEqual(parsed_rows, [
+        { name: 'CAROL', rounded: 125 },
+        { name: 'ALICE', rounded: 43 }
+    ]);
+    log_message('PASS: RBQL JS backend query returned expected JSON array');
+    await sleep(1500);
+}
+
+
+async function test_rbql_python(test_folder_uri) {
+    log_message('Testing RBQL with Python backend on events_stream.txt');
+    let uri = vscode.Uri.joinPath(test_folder_uri, 'json_files', 'events_stream.txt');
+    let doc = await vscode.workspace.openTextDocument(uri);
+    await vscode.window.showTextDocument(doc);
+    await wait_for_extension_active();
+
+    let test_task = {
+        rbql_backend: 'python',
+        rbql_query: "SELECT '[{}]'.format(a.service.upper()) AS svc, a.msg WHERE a.level != 'INFO' ORDER BY a.service",
+        integration_test_delay: 1500
+    };
+    await vscode.commands.executeCommand('rainbow-json.RBQL', test_task);
+
+    let result_doc = await wait_for_new_result_editor(uri);
+    let result_lines = result_doc.getText().trim().split(/\r?\n/);
+    let parsed_rows = result_lines.map(line => JSON.parse(line));
+    assert.deepStrictEqual(parsed_rows, [
+        { svc: '[AUTH]', msg: 'token expired' },
+        { svc: '[BILLING]', msg: 'retry scheduled' }
+    ]);
+    log_message('PASS: RBQL Python backend query returned expected JSONL records');
+    await sleep(1500);
+}
+
+
 async function run() {
     try {
         log_message('Starting Rainbow JSON integration tests');
@@ -139,6 +203,8 @@ async function run() {
         await test_autodetect_single_object_json(test_folder_uri);
         await test_autodetect_plaintext_jsonl(test_folder_uri);
         await test_no_autodetect_for_config_json(test_folder_uri);
+        await test_rbql_js(test_folder_uri);
+        await test_rbql_python(test_folder_uri);
 
         log_message('All Rainbow JSON integration tests passed!');
     } catch (e) {
