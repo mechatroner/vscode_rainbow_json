@@ -93,6 +93,7 @@ async function test_autodetect_single_object_json(test_folder_uri) {
     let distinct_types = new Set(rainbow_tokens.map(t => t.type));
     assert.strictEqual(distinct_types.size, 4, `Expected 4 distinct rainbow token types, got ${distinct_types.size}`);
     log_message('PASS: orders_dataset.json autodetected and highlighted');
+    await sleep(1500);
 }
 
 
@@ -110,6 +111,7 @@ async function test_autodetect_plaintext_jsonl(test_folder_uri) {
     let distinct_types = new Set(rainbow_tokens.map(t => t.type));
     assert.strictEqual(distinct_types.size, 4, `Expected 4 distinct rainbow token types, got ${distinct_types.size}`);
     log_message('PASS: events_stream.txt plaintext JSONL autodetected and highlighted');
+    await sleep(1500);
 }
 
 
@@ -124,6 +126,7 @@ async function test_no_autodetect_for_config_json(test_folder_uri) {
     let rainbow_tokens = tokens.filter(t => t.type !== AMBIENT_TOKEN_TYPE);
     assert.strictEqual(rainbow_tokens.length, 0, `Expected 0 highlighted tokens for non-dataset JSON, got ${rainbow_tokens.length}`);
     log_message('PASS: config_no_dataset.json produced no autodetected highlights');
+    await sleep(1500);
 }
 
 
