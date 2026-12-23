@@ -476,9 +476,17 @@ class RainbowTokenProvider {
 }
 
 
+function ensure_ambient_decoration() {
+    if (!wipeout_enforcer_ambient_decoration) {
+        wipeout_enforcer_ambient_decoration = vscode.window.createTextEditorDecorationType({ color: new vscode.ThemeColor('editor.foreground') });
+    }
+}
+
+
 function enable_dynamic_semantic_tokenization() {
     // Some themes can disable semantic highlighting e.g. "Tokyo Night" https://marketplace.visualstudio.com/items?itemName=enkia.tokyo-night, so we explicitly override the default setting in "configurationDefaults" section of package.json.
     // Conflict with some other extensions might also cause semantic highlighting to completely fail (although this could be caused by the theme issue described above), see https://github.com/mechatroner/vscode_rainbow_csv/issues/149.
+    ensure_ambient_decoration();
     let token_provider = new RainbowTokenProvider();
     if (rainbow_token_event !== null) {
         rainbow_token_event.dispose();
@@ -493,6 +501,10 @@ function disable_dynamic_semantic_tokenization() {
     if (rainbow_token_event !== null) {
         rainbow_token_event.dispose();
         rainbow_token_event = null;
+    }
+    if (wipeout_enforcer_ambient_decoration) {
+        wipeout_enforcer_ambient_decoration.dispose();
+        wipeout_enforcer_ambient_decoration = null;
     }
 }
 
@@ -1369,8 +1381,6 @@ async function activate(context) {
 
     update_extension_config();
 
-    wipeout_enforcer_ambient_decoration = vscode.window.createTextEditorDecorationType({ color: new vscode.ThemeColor('editor.foreground') });
-
     enable_dynamic_semantic_tokenization();
     let enable_disposable = vscode.commands.registerCommand('rainbow-json.Enable', () => {
         enable_dynamic_semantic_tokenization();
@@ -1423,6 +1433,7 @@ async function activate(context) {
 }
 
 function deactivate() {
+    disable_dynamic_semantic_tokenization();
     if (rbql_status_bar_button) {
         rbql_status_bar_button.dispose();
         rbql_status_bar_button = null;
