@@ -15,6 +15,7 @@ const autodetect_json_dataset = require('./autodetect_json_dataset');
 let rainbow_token_event = null;
 
 let per_doc_dataset = new Map(); // Stores per-doc { is_json, has_dataset, dataset_path, keys_to_highlight } where keys_to_highlight holds reversed (leaf->root) key paths.
+let disabled_docs = new Set(); // Stores fileNames for which Rainbow JSON highlighting is manually disabled.
 let rbql_status_bar_button = null;
 
 let client_html_template = null;
@@ -501,12 +502,9 @@ class RainbowTokenProvider {
 
         const builder = new vscode.SemanticTokensBuilder(tokens_legend);
 
-        // Early return if no non-null keys to highlight
-        if (!keys_to_highlight.length || keys_to_highlight.every(k => k === null)) {
-            let active_editor = get_active_editor();
-            if (active_editor && active_editor.document === document && wipeout_enforcer_ambient_decoration) {
-                active_editor.setDecorations(wipeout_enforcer_ambient_decoration, []);
-            }
+        // Early return if highlighting is disabled for this document or no non-null keys to highlight
+        if (disabled_docs.has(document.fileName) || !keys_to_highlight.length || keys_to_highlight.every(k => k === null)) {
+            set_ambient_decorations_for_doc(document, []); // Passing [] clears existing ambient decorations.
             return builder.build();
         }
 
@@ -531,12 +529,18 @@ class RainbowTokenProvider {
         // So in a way we have ambient color enforcement with some redundancy (because when we do decoration enforcement ambient tokens are not necessary and "should" be replaced with decoration color anyway).
         // Another thing to note is that decorations have a different ambient color than semantic tokens.
         // Decorations always overpower semantic tokens and even rainbow built-in bracket-level highlighting, so this just wipes out all non-rainbow colors.
-        let active_editor = get_active_editor();
-        if (active_editor && active_editor.document === document && wipeout_enforcer_ambient_decoration) {
-            active_editor.setDecorations(wipeout_enforcer_ambient_decoration, ambient_ranges);
-        }
+        set_ambient_decorations_for_doc(document, ambient_ranges);
 
         return builder.build();
+    }
+}
+
+
+// Sets ambient wipeout decorations on the active editor if it displays document; passing an empty array clears all existing ambient decorations.
+function set_ambient_decorations_for_doc(document, ranges) {
+    let active_editor = get_active_editor();
+    if (active_editor && active_editor.document === document && wipeout_enforcer_ambient_decoration) {
+        active_editor.setDecorations(wipeout_enforcer_ambient_decoration, ranges);
     }
 }
 
@@ -548,7 +552,7 @@ function ensure_ambient_decoration() {
 }
 
 
-function enable_dynamic_semantic_tokenization() {
+function reregister_semantic_token_provider() {
     // Some themes can disable semantic highlighting e.g. "Tokyo Night" https://marketplace.visualstudio.com/items?itemName=enkia.tokyo-night, so we explicitly override the default setting in "configurationDefaults" section of package.json.
     // Conflict with some other extensions might also cause semantic highlighting to completely fail (although this could be caused by the theme issue described above), see https://github.com/mechatroner/vscode_rainbow_csv/issues/149.
     ensure_ambient_decoration();
@@ -571,6 +575,29 @@ function disable_dynamic_semantic_tokenization() {
         wipeout_enforcer_ambient_decoration.dispose();
         wipeout_enforcer_ambient_decoration = null;
     }
+}
+
+
+function enable_highlighting_for_active_doc() {
+    let active_doc = get_active_doc();
+    if (!active_doc || !active_doc.fileName) {
+        return;
+    }
+    disabled_docs.delete(active_doc.fileName);
+    reregister_semantic_token_provider();
+}
+
+
+function disable_highlighting_for_active_doc() {
+    let active_doc = get_active_doc();
+    if (!active_doc || !active_doc.fileName) {
+        return;
+    }
+    disabled_docs.add(active_doc.fileName);
+    set_ambient_decorations_for_doc(active_doc, []); // Passing [] clears existing ambient decorations.
+    // Re-registering the semantic tokens provider forces VS Code to immediately re-tokenize open editors:
+    // active_doc now returns empty tokens (since it is in disabled_docs), while other open files stay highlighted.
+    reregister_semantic_token_provider();
 }
 
 
@@ -664,7 +691,8 @@ function toggle_key_highlight(document, key_path) {
 
     // Trigger re-tokenization by refreshing semantic tokens
     // This is done by re-registering the provider which forces a refresh
-    enable_dynamic_semantic_tokenization();
+    disabled_docs.delete(document.fileName);
+    reregister_semantic_token_provider();
 }
 
 
@@ -1371,7 +1399,8 @@ function use_as_dataset_root() {
 
     log_wrapper.log_doc_event(`dataset root selected: path=${JSON.stringify(target_path)}, keys=${keys_to_highlight.length}`, document);
     per_doc_dataset.set(document.fileName, { is_json: true, has_dataset: true, dataset_path: target_path, keys_to_highlight: keys_to_highlight });
-    enable_dynamic_semantic_tokenization();
+    disabled_docs.delete(document.fileName);
+    reregister_semantic_token_provider();
     update_active_doc_ui(document, log_wrapper.context_id);
 }
 
@@ -1447,12 +1476,12 @@ async function activate(context) {
 
     update_extension_config();
 
-    enable_dynamic_semantic_tokenization();
+    reregister_semantic_token_provider();
     let enable_disposable = vscode.commands.registerCommand('rainbow-json.Enable', () => {
-        enable_dynamic_semantic_tokenization();
+        enable_highlighting_for_active_doc();
     });
     let disable_disposable = vscode.commands.registerCommand('rainbow-json.Disable', () => {
-        disable_dynamic_semantic_tokenization();
+        disable_highlighting_for_active_doc();
     });
     let rbql_cmd = vscode.commands.registerCommand('rainbow-json.RBQL', edit_rbql);
     let use_as_dataset_root_disposable = vscode.commands.registerCommand('rainbow-json.UseAsDatasetRoot', use_as_dataset_root);

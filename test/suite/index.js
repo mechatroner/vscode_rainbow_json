@@ -217,15 +217,19 @@ async function test_disable_highlighting(test_folder_uri) {
     await vscode.commands.executeCommand('rainbow-json.Disable');
     await sleep(300);
 
-    let full_range = new vscode.Range(0, 0, doc.lineCount - 1, doc.lineAt(doc.lineCount - 1).text.length);
-    let legend_after = await vscode.commands.executeCommand('vscode.provideDocumentRangeSemanticTokensLegend', doc.uri);
-    let has_rainbow_legend = Boolean(legend_after && legend_after.tokenTypes && legend_after.tokenTypes.indexOf('rainbow2') !== -1);
-    assert.strictEqual(has_rainbow_legend, false, 'Rainbow JSON semantic tokens provider should be disposed after Disable');
+    let tokens_after = await get_semantic_tokens_for_doc(doc);
+    assert.strictEqual(tokens_after.length, 0, `Expected 0 semantic tokens on disabled doc so default syntax returns, got ${tokens_after.length}`);
+    log_message('PASS: Disable Highlighting removed rainbow and ambient tokens on orders_dataset.json');
+    await sleep(1500);
 
-    let tokens_after = await vscode.commands.executeCommand('vscode.provideDocumentRangeSemanticTokens', doc.uri, full_range);
-    let token_count_after = (tokens_after && tokens_after.data) ? tokens_after.data.length : 0;
-    assert.strictEqual(token_count_after, 0, `Expected 0 semantic tokens after Disable so default syntax returns, got ${token_count_after}`);
-    log_message('PASS: Disable Highlighting removed rainbow and ambient tokens');
+    // Verify Disable only affects the current file and other JSON files remain highlighted.
+    let other_uri = vscode.Uri.joinPath(test_folder_uri, 'json_files', 'events_stream.txt');
+    let other_doc = await vscode.workspace.openTextDocument(other_uri);
+    await vscode.window.showTextDocument(other_doc);
+    let other_tokens = await get_semantic_tokens_for_doc(other_doc);
+    let other_rainbow_tokens = other_tokens.filter(t => t.type !== AMBIENT_TOKEN_TYPE);
+    assert.strictEqual(other_rainbow_tokens.length, 16, `Expected other file events_stream.txt to remain highlighted, got ${other_rainbow_tokens.length}`);
+    log_message('PASS: Other file events_stream.txt remained highlighted after disabling orders_dataset.json');
     await sleep(1500);
 }
 
