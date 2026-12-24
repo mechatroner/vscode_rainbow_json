@@ -382,41 +382,6 @@ function get_dataset_range_for_doc(document, dataset_path, parsed_records, parsi
 }
 
 
-function get_dataset_range_for_doc_with_cache(document, parsed_records, parsing_range) {
-    let doc_dataset = document.fileName ? per_doc_dataset.get(document.fileName) : null;
-    if (!doc_dataset || !doc_dataset.dataset_path || !doc_dataset.dataset_path.length) {
-        return null;
-    }
-    if (doc_dataset.dataset_range !== undefined && doc_dataset.dataset_range_version === document.version) {
-        return doc_dataset.dataset_range;
-    }
-    let dataset_range = get_dataset_range_for_doc(document, doc_dataset.dataset_path, parsed_records, parsing_range);
-    if (dataset_range !== null) {
-        doc_dataset.dataset_range = dataset_range;
-        doc_dataset.dataset_range_version = document.version;
-    }
-    return dataset_range;
-}
-
-
-// Computes the range within parsing_range where default JSON syntax highlighting should be wiped out, or null to keep default syntax everywhere.
-function get_wipeout_range(parsing_range, dataset_range, default_json_syntax) {
-    if (default_json_syntax === 'always') {
-        return null;
-    }
-    if (default_json_syntax === 'never') {
-        return parsing_range;
-    }
-    // Default: 'external' — only wipe out default syntax inside nested single-object datasets.
-    if (!dataset_range) {
-        // Streams, JSONL, root-level arrays, or manually toggle-highlighted non-dataset files have no "outside" (yet).
-        // TODO consider determining an enclosing dataset node when feasible for manually toggle-highlighted keys.
-        return parsing_range;
-    }
-    return parsing_range.intersection(dataset_range) || null;
-}
-
-
 function get_active_editor() {
     var active_window = vscode.window;
     if (!active_window)
@@ -527,8 +492,29 @@ class RainbowTokenProvider {
         }
         let config = vscode.workspace.getConfiguration('rainbow-json');
         let default_json_syntax = config.get('default_json_syntax', 'external');
-        let dataset_range = default_json_syntax === 'external' ? get_dataset_range_for_doc_with_cache(document, records, parsing_range) : null;
-        let wipeout_range = get_wipeout_range(parsing_range, dataset_range, default_json_syntax);
+        let doc_dataset = document.fileName ? per_doc_dataset.get(document.fileName) : null;
+        let has_nested_dataset = Boolean(doc_dataset && doc_dataset.dataset_path && doc_dataset.dataset_path.length);
+        let wipeout_range = null;
+        if (default_json_syntax === 'always') {
+            wipeout_range = null;
+        } else if (default_json_syntax === 'never' || !has_nested_dataset) {
+            // Streams, JSONL, root-level arrays, or manually toggle-highlighted non-dataset files have no "outside".
+            // TODO consider determining an enclosing dataset node when feasible for manually toggle-highlighted keys.
+            wipeout_range = parsing_range;
+        } else {
+            // Default: 'external' — only wipe out default syntax inside nested single-object datasets.
+            let dataset_range = null;
+            if (doc_dataset.dataset_range !== undefined && doc_dataset.dataset_range_version === document.version) {
+                dataset_range = doc_dataset.dataset_range;
+            } else {
+                dataset_range = get_dataset_range_for_doc(document, doc_dataset.dataset_path, records, parsing_range);
+                if (dataset_range !== null) {
+                    doc_dataset.dataset_range = dataset_range;
+                    doc_dataset.dataset_range_version = document.version;
+                }
+            }
+            wipeout_range = dataset_range ? (parsing_range.intersection(dataset_range) || null) : parsing_range;
+        }
         let lastPushedPosition = parsing_range.start;
         for (let record of records) {
             // TODO consider passing extracted lines array instead of document itself or consider not extracting lines in the first place.
