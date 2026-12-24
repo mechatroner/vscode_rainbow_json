@@ -782,6 +782,29 @@ test('find_container_path_at_position locates containers on keys, colons, bracke
     assertEquals(rainbow_utils.find_container_path_at_position(root, { line: 9, character: 14 }), null);
 });
 
+test('find_node_by_path locates root, nested keys, array indices, and returns null on missing paths', () => {
+    const lines = [
+        '{',
+        '  "meta": {"v": 1},',
+        '  "groups": [',
+        '    {"items": [{"x": 10}, {"x": 20}]}',
+        '  ]',
+        '}'
+    ];
+    const records = parse_json_objects(lines, lines.map((_, idx) => idx));
+    assertEquals(records.length, 1);
+    const root = records[0];
+
+    assertEquals(rainbow_utils.find_node_by_path(root, []), root);
+    const items_node = rainbow_utils.find_node_by_path(root, ['groups', 0, 'items']);
+    assert(items_node !== null);
+    assertEquals(items_node.node_type, 'ARRAY');
+    assertEquals(items_node.start_position.line, 3);
+    assertEquals(items_node.end_position.line, 3);
+    assertEquals(rainbow_utils.find_node_by_path(root, ['groups', 1, 'items']), null);
+    assertEquals(rainbow_utils.find_node_by_path(root, ['missing']), null);
+});
+
 // Parse command line arguments
 const args = process.argv.slice(2);
 

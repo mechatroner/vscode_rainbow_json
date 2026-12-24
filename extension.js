@@ -127,6 +127,7 @@ class StackContextLogWrapper {
 }
 
 
+// FIXME Passing the entire document to BalancingIterator.add_fragment(text) triggers O(N^2) slicing/shift in rbql_json.js on large JSONL files; fix BalancingIterator upstream (see ~/RBQL/fix_n_square_iter.md) or chunk input.
 function parse_json_string_as_stream(text) {
     let balancing_iterator = new rbql_json.BalancingIterator();
     balancing_iterator.add_fragment(text);
@@ -246,28 +247,33 @@ function get_keys_to_highlight(document) {
 }
 
 
-function push_ambient_tokens_between_positions(document, ambientTokenType, lastPushedPosition, currentPosition, builder, ambient_ranges) {
-    // Nothing to push if positions are the same or current is before last
-    if (currentPosition.isBeforeOrEqual(lastPushedPosition)) {
+function push_ambient_tokens_between_positions(document, ambientTokenType, lastPushedPosition, currentPosition, wipeout_range, builder, ambient_ranges) {
+    if (!wipeout_range) {
+        return;
+    }
+    let start_pos = lastPushedPosition.isBefore(wipeout_range.start) ? wipeout_range.start : lastPushedPosition;
+    let end_pos = currentPosition.isAfter(wipeout_range.end) ? wipeout_range.end : currentPosition;
+    // Nothing to push if positions are the same or end is before start
+    if (end_pos.isBeforeOrEqual(start_pos)) {
         return;
     }
 
-    if (lastPushedPosition.line === currentPosition.line) {
-        let range = new vscode.Range(lastPushedPosition, currentPosition);
+    if (start_pos.line === end_pos.line) {
+        let range = new vscode.Range(start_pos, end_pos);
         builder.push(range, ambientTokenType);
         ambient_ranges.push(range);
         return;
     }
     // Multi-line - push token for remainder of first line
-    let firstLineText = document.lineAt(lastPushedPosition.line).text;
-    if (lastPushedPosition.character < firstLineText.length) {
-        let range = new vscode.Range(lastPushedPosition, new vscode.Position(lastPushedPosition.line, firstLineText.length));
+    let firstLineText = document.lineAt(start_pos.line).text;
+    if (start_pos.character < firstLineText.length) {
+        let range = new vscode.Range(start_pos, new vscode.Position(start_pos.line, firstLineText.length));
         builder.push(range, ambientTokenType);
         ambient_ranges.push(range);
     }
 
     // Push tokens for intermediate full lines
-    for (let line = lastPushedPosition.line + 1; line < currentPosition.line; line++) {
+    for (let line = start_pos.line + 1; line < end_pos.line; line++) {
         let lineText = document.lineAt(line).text;
         if (lineText.length > 0) {
             let range = new vscode.Range(line, 0, line, lineText.length);
@@ -277,8 +283,8 @@ function push_ambient_tokens_between_positions(document, ambientTokenType, lastP
     }
 
     // Push token for beginning of last line
-    if (currentPosition.character > 0) {
-        let range = new vscode.Range(currentPosition.line, 0, currentPosition.line, currentPosition.character);
+    if (end_pos.character > 0) {
+        let range = new vscode.Range(end_pos.line, 0, end_pos.line, end_pos.character);
         builder.push(range, ambientTokenType);
         ambient_ranges.push(range);
     }
@@ -288,12 +294,13 @@ function push_ambient_tokens_between_positions(document, ambientTokenType, lastP
 // Emits a rainbow semantic token for node if its path matches keys_to_highlight, filling preceding gaps with ambient tokens.
 // Signature:
 // * keys_to_highlight:  string[]
-// * builder:            vscode.SemanticTokensBuilder
 // * node:               json_parse.RainbowJsonNode
 // * current_path:       string[]
 // * lastPushedPosition: vscode.Position
+// * wipeout_range:      vscode.Range|null
+// * builder:            vscode.SemanticTokensBuilder
 // * ambient_ranges:     vscode.Range[]
-function push_current_node(document, keys_to_highlight, builder, node, current_path, lastPushedPosition, ambient_ranges) {
+function push_current_node(document, keys_to_highlight, node, current_path, lastPushedPosition, wipeout_range, builder, ambient_ranges) {
     let current_path_signature = rainbow_utils.get_path_signature(current_path.slice().reverse());
     let highlight_index = 0;
     for (highlight_index = 0; highlight_index < keys_to_highlight.length; highlight_index++) {
@@ -316,7 +323,7 @@ function push_current_node(document, keys_to_highlight, builder, node, current_p
     }
     let current_range_start = new vscode.Position(start_line, start_col);
     let current_range_end = new vscode.Position(end_line, end_col);
-    push_ambient_tokens_between_positions(document, ambient_token_type, lastPushedPosition, current_range_start, builder, ambient_ranges);
+    push_ambient_tokens_between_positions(document, ambient_token_type, lastPushedPosition, current_range_start, wipeout_range, builder, ambient_ranges);
     let current_range = new vscode.Range(current_range_start, current_range_end);
     builder.push(current_range, token_type);
     return current_range_end;
@@ -325,21 +332,88 @@ function push_current_node(document, keys_to_highlight, builder, node, current_p
 // Recursively traverses a parsed JSON node tree and pushes semantic tokens for all matching highlighted keys.
 // Signature:
 // * keys_to_highlight:  string[]
-// * builder:            vscode.SemanticTokensBuilder
 // * node:               json_parse.RainbowJsonNode
 // * path:               string[]
 // * lastPushedPosition: vscode.Position
+// * wipeout_range:      vscode.Range|null
+// * builder:            vscode.SemanticTokensBuilder
 // * ambient_ranges:     vscode.Range[]
-function push_node_tokens(document, keys_to_highlight, builder, node, path, lastPushedPosition, ambient_ranges) {
+function push_node_tokens(document, keys_to_highlight, node, path, lastPushedPosition, wipeout_range, builder, ambient_ranges) {
     path = path.slice();
     if (node.parent_key) { // Arrays elements don't have parent_key, so path doesn't change which is exactly what is needed.
         path.push(node.parent_key);
-        lastPushedPosition = push_current_node(document, keys_to_highlight, builder, node, path, lastPushedPosition, ambient_ranges);
+        lastPushedPosition = push_current_node(document, keys_to_highlight, node, path, lastPushedPosition, wipeout_range, builder, ambient_ranges);
     }
     for (let child of node.children) {
-        lastPushedPosition = push_node_tokens(document, keys_to_highlight, builder, child, path, lastPushedPosition, ambient_ranges);
+        lastPushedPosition = push_node_tokens(document, keys_to_highlight, child, path, lastPushedPosition, wipeout_range, builder, ambient_ranges);
     }
     return lastPushedPosition;
+}
+
+
+function get_dataset_range_for_doc(document, dataset_path, parsed_records, parsing_range) {
+    let root_node = null;
+    if (parsing_range.start.line === 0 && parsing_range.end.line >= document.lineCount - 1 && parsed_records.length === 1) {
+        root_node = parsed_records[0];
+    } else {
+        let [all_lines, all_line_nums] = parse_document_range(vscode, document, new vscode.Range(0, 0, document.lineCount, 0));
+        try {
+            let all_records = json_parse.parse_json_objects(all_lines, all_line_nums);
+            if (all_records.length === 1) {
+                root_node = all_records[0];
+            }
+        } catch (_e) {
+            return null;
+        }
+    }
+    if (!root_node) {
+        return null;
+    }
+    let target_node = rainbow_utils.find_node_by_path(root_node, dataset_path);
+    if (!target_node || !target_node.start_position || !target_node.end_position) {
+        return null;
+    }
+    return new vscode.Range(
+        target_node.start_position.line,
+        target_node.start_position.character,
+        target_node.end_position.line,
+        target_node.end_position.character + 1
+    );
+}
+
+
+function get_dataset_range_for_doc_with_cache(document, parsed_records, parsing_range) {
+    let doc_dataset = document.fileName ? per_doc_dataset.get(document.fileName) : null;
+    if (!doc_dataset || !doc_dataset.dataset_path || !doc_dataset.dataset_path.length) {
+        return null;
+    }
+    if (doc_dataset.dataset_range !== undefined && doc_dataset.dataset_range_version === document.version) {
+        return doc_dataset.dataset_range;
+    }
+    let dataset_range = get_dataset_range_for_doc(document, doc_dataset.dataset_path, parsed_records, parsing_range);
+    if (dataset_range !== null) {
+        doc_dataset.dataset_range = dataset_range;
+        doc_dataset.dataset_range_version = document.version;
+    }
+    return dataset_range;
+}
+
+
+// Computes the range within parsing_range where default JSON syntax highlighting should be wiped out, or null to keep default syntax everywhere.
+function get_wipeout_range(parsing_range, dataset_range, default_json_syntax) {
+    if (default_json_syntax === 'always') {
+        return null;
+    }
+    if (default_json_syntax === 'never') {
+        return parsing_range;
+    }
+    // Default: 'external' — only wipe out default syntax inside nested single-object datasets.
+    if (!dataset_range) {
+        // Streams, JSONL, root-level arrays, or manually toggle-highlighted non-dataset files have no "outside" (yet).
+        // TODO consider determining an enclosing dataset node when feasible for manually toggle-highlighted keys.
+        return parsing_range;
+    }
+    return parsing_range.intersection(dataset_range) || null;
 }
 
 
@@ -451,24 +525,24 @@ class RainbowTokenProvider {
             // If parsing fails, return empty tokens
             return builder.build();
         }
+        let config = vscode.workspace.getConfiguration('rainbow-json');
+        let default_json_syntax = config.get('default_json_syntax', 'external');
+        let dataset_range = default_json_syntax === 'external' ? get_dataset_range_for_doc_with_cache(document, records, parsing_range) : null;
+        let wipeout_range = get_wipeout_range(parsing_range, dataset_range, default_json_syntax);
         let lastPushedPosition = parsing_range.start;
         for (let record of records) {
             // TODO consider passing extracted lines array instead of document itself or consider not extracting lines in the first place.
-            lastPushedPosition = push_node_tokens(document, keys_to_highlight, builder, record, /*path=*/[], lastPushedPosition, ambient_ranges);
+            lastPushedPosition = push_node_tokens(document, keys_to_highlight, record, /*path=*/[], lastPushedPosition, wipeout_range, builder, ambient_ranges);
         }
-        push_ambient_tokens_between_positions(document, ambient_token_type, lastPushedPosition, parsing_range.end, builder, ambient_ranges);
+        push_ambient_tokens_between_positions(document, ambient_token_type, lastPushedPosition, parsing_range.end, wipeout_range, builder, ambient_ranges);
 
-        let config = vscode.workspace.getConfiguration('rainbow-json');
-        let exclusive_rainbow_highlighting = config.get('exclusive_rainbow_highlighting', true);
-        if (exclusive_rainbow_highlighting) {
-            // In addition to using ambient semantic tokens to erase all default json highlighting we also use ambient decorations mechanism below.
-            // So in a way we have ambient color enforcement with some redundancy (because when we do decoration enforcement ambient tokens are not necessary and "should" be replaced with decoration color anyway).
-            // Another thing to note is that decorations have a different ambient color than semantic tokens.
-            // Decorations always overpower semantic tokens and even rainbow built-in bracket-level highlighting, so this just wipes out all non-rainbow colors.
-            let active_editor = get_active_editor();
-            if (active_editor && active_editor.document === document && wipeout_enforcer_ambient_decoration) {
-                active_editor.setDecorations(wipeout_enforcer_ambient_decoration, ambient_ranges);
-            }
+        // In addition to using ambient semantic tokens to erase all default json highlighting we also use ambient decorations mechanism below.
+        // So in a way we have ambient color enforcement with some redundancy (because when we do decoration enforcement ambient tokens are not necessary and "should" be replaced with decoration color anyway).
+        // Another thing to note is that decorations have a different ambient color than semantic tokens.
+        // Decorations always overpower semantic tokens and even rainbow built-in bracket-level highlighting, so this just wipes out all non-rainbow colors.
+        let active_editor = get_active_editor();
+        if (active_editor && active_editor.document === document && wipeout_enforcer_ambient_decoration) {
+            active_editor.setDecorations(wipeout_enforcer_ambient_decoration, ambient_ranges);
         }
 
         return builder.build();
@@ -761,6 +835,7 @@ async function rbql_query_web(query_text, input_document, unwrap_input, wrap_out
     }
     let join_tables_registry = null;
     let output_stream = new PseudoWritable();
+    // FIXME Passing the entire document as a single chunk triggers O(N^2) behavior in BalancingIterator for large JSONL streams (see ~/RBQL/fix_n_square_iter.md).
     let input_stream = stream.Readable.from([input_document.getText()]);
     let input_iterator = null;
     if (nested_table_path_parts !== null && nested_table_path_parts !== undefined) {

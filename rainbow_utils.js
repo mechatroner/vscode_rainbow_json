@@ -130,11 +130,44 @@ function find_container_path_at_position(node, position) {
 }
 
 
+// Descends a parsed RainbowJsonNode tree along unquoted string keys and integer array indices, returning the target node or null.
+function find_node_by_path(root_node, path_parts) {
+    let current = root_node;
+    if (!current || !path_parts) {
+        return null;
+    }
+    for (let part of path_parts) {
+        let next = null;
+        if (typeof part === 'string') {
+            for (let child of current.children) {
+                if (child.parent_key !== null && JSON.parse(child.parent_key) === part) {
+                    next = child;
+                    break;
+                }
+            }
+        } else if (typeof part === 'number') {
+            for (let child of current.children) {
+                if (child.parent_array_index === part) {
+                    next = child;
+                    break;
+                }
+            }
+        }
+        if (!next) {
+            return null;
+        }
+        current = next;
+    }
+    return current;
+}
+
+
 module.exports = {
     get_default_js_udf_content,
     get_default_python_udf_content,
     get_path_signature,
     format_nested_path_for_rbql_preview_ui,
     descend_into_nested_container,
-    find_container_path_at_position
+    find_container_path_at_position,
+    find_node_by_path
 };

@@ -229,11 +229,21 @@
                     "order": 3,
                     "description": "Maximum number of keys to auto-highlight"
                 },
-                "rainbow-json.exclusive_rainbow_highlighting": {
-                    "type": "boolean",
-                    "default": true,
+                "rainbow-json.default_json_syntax": {
+                    "type": "string",
+                    "enum": [
+                        "always",
+                        "never",
+                        "external"
+                    ],
+                    "enumDescriptions": [
+                        "Always keep VS Code's default JSON syntax highlighting for non-highlighted tokens",
+                        "Hide default JSON syntax highlighting across the entire file when Rainbow JSON is active",
+                        "Keep default JSON syntax highlighting outside the detected dataset and hide it inside the dataset"
+                    ],
+                    "default": "external",
                     "order": 4,
-                    "description": "This hides all other non-rainbow highlighting for the file including built-in bracket nesting level colorization"
+                    "description": "Controls where VS Code's default JSON syntax highlighting (including bracket colorization) is kept alongside Rainbow JSON highlighting"
                 },
                 "rainbow-json.enable_debug_logging": {
                     "type": "boolean",

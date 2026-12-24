@@ -92,6 +92,12 @@ async function test_autodetect_single_object_json(test_folder_uri) {
     }
     let distinct_types = new Set(rainbow_tokens.map(t => t.type));
     assert.strictEqual(distinct_types.size, 4, `Expected 4 distinct rainbow token types, got ${distinct_types.size}`);
+
+    // Default default_json_syntax is "external": no ambient wipeout on metadata (lines 0..2), ambient wipeout inside dataset (lines 3..8).
+    let ambient_outside = tokens.filter(t => t.type === AMBIENT_TOKEN_TYPE && (t.line <= 2 || t.line >= 9));
+    let ambient_inside = tokens.filter(t => t.type === AMBIENT_TOKEN_TYPE && t.line >= 3 && t.line <= 8);
+    assert.strictEqual(ambient_outside.length, 0, `Expected 0 ambient tokens outside dataset, got ${ambient_outside.length}`);
+    assert(ambient_inside.length > 0, 'Expected ambient tokens inside dataset');
     log_message('PASS: orders_dataset.json autodetected and highlighted');
     await sleep(1500);
 }
@@ -203,9 +209,9 @@ async function test_disable_highlighting(test_folder_uri) {
 
     let tokens_before = await get_semantic_tokens_for_doc(doc);
     let rainbow_before = tokens_before.filter(t => t.type !== AMBIENT_TOKEN_TYPE);
-    let metadata_ambient_before = tokens_before.filter(t => t.type === AMBIENT_TOKEN_TYPE && (t.line === 1 || t.line === 2));
+    let dataset_ambient_before = tokens_before.filter(t => t.type === AMBIENT_TOKEN_TYPE && t.line >= 3 && t.line <= 8);
     assert.strictEqual(rainbow_before.length, 16, `Expected 16 highlighted tokens before disable, got ${rainbow_before.length}`);
-    assert(metadata_ambient_before.length >= 2, `Expected ambient tokens greying out metadata lines 1-2 before disable, got ${metadata_ambient_before.length}`);
+    assert(dataset_ambient_before.length > 0, `Expected ambient tokens inside dataset lines 3-8 before disable, got ${dataset_ambient_before.length}`);
     await sleep(1500);
 
     await vscode.commands.executeCommand('rainbow-json.Disable');
