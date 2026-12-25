@@ -12,7 +12,10 @@
     },
     "keywords": [
         "json",
-        "highlight"
+        "jsonl",
+        "highlight",
+        "query",
+        "sql"
     ],
     "categories": [
         "Data Science",
