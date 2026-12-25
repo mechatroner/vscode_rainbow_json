@@ -14,6 +14,7 @@ eslint.config.mjs
 rbql_core/rbql-js/.eslintrc.json
 package-lock.json
 DEV_README.md
+AGENTS.md
 unit_tests.js
 json_autodetect_unit_tests.json
 **/__pycache__/**

@@ -26,6 +26,7 @@ node ./test/runTest.js
 (Or `npm test`. Runs `unit_tests.js` first and aborts before launching VS Code if any unit test fails.)
 
 * Requires no extra npm dependencies — launches your locally installed VS Code binary in an isolated temporary `--user-data-dir` and `--extensions-dir`.
+* Adjust the visual pause between steps (default `1500`ms) with `--delay-ms`: `node ./test/runTest.js --delay-ms=100` (or set `RAINBOW_JSON_TEST_DELAY_MS`).
 * Override the VS Code executable path if needed: `VSCODE_BIN=/path/to/code node ./test/runTest.js`
 
 ### From inside VS Code

@@ -5,6 +5,23 @@ const vscode = require('vscode');
 
 const EXTENSION_ID = 'mechatroner.rainbow-json';
 const AMBIENT_TOKEN_TYPE = 'rainbow4';
+const DEFAULT_VISUAL_DELAY_MS = 1500;
+
+
+function get_visual_delay_ms() {
+    let env_val = process.env.RAINBOW_JSON_TEST_DELAY_MS;
+    if (env_val === undefined || env_val === '') {
+        return DEFAULT_VISUAL_DELAY_MS;
+    }
+    let parsed = Number(env_val);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+        throw new Error(`Invalid RAINBOW_JSON_TEST_DELAY_MS value: ${env_val}`);
+    }
+    return parsed;
+}
+
+
+const VISUAL_DELAY_MS = get_visual_delay_ms();
 
 
 function sleep(ms) {
@@ -99,7 +116,7 @@ async function test_autodetect_single_object_json(test_folder_uri) {
     assert.strictEqual(ambient_outside.length, 0, `Expected 0 ambient tokens outside dataset, got ${ambient_outside.length}`);
     assert(ambient_inside.length > 0, 'Expected ambient tokens inside dataset');
     log_message('PASS: orders_dataset.json autodetected and highlighted');
-    await sleep(1500);
+    await sleep(VISUAL_DELAY_MS);
 }
 
 
@@ -117,7 +134,7 @@ async function test_autodetect_plaintext_jsonl(test_folder_uri) {
     let distinct_types = new Set(rainbow_tokens.map(t => t.type));
     assert.strictEqual(distinct_types.size, 4, `Expected 4 distinct rainbow token types, got ${distinct_types.size}`);
     log_message('PASS: events_stream.txt plaintext JSONL autodetected and highlighted');
-    await sleep(1500);
+    await sleep(VISUAL_DELAY_MS);
 }
 
 
@@ -132,7 +149,7 @@ async function test_no_autodetect_for_config_json(test_folder_uri) {
     let rainbow_tokens = tokens.filter(t => t.type !== AMBIENT_TOKEN_TYPE);
     assert.strictEqual(rainbow_tokens.length, 0, `Expected 0 highlighted tokens for non-dataset JSON, got ${rainbow_tokens.length}`);
     log_message('PASS: config_no_dataset.json produced no autodetected highlights');
-    await sleep(1500);
+    await sleep(VISUAL_DELAY_MS);
 }
 
 
@@ -159,7 +176,7 @@ async function test_rbql_js(test_folder_uri) {
     let test_task = {
         rbql_backend: 'js',
         rbql_query: "SELECT a.customer.toUpperCase() AS name, Math.round(a.total) AS rounded WHERE a.status == 'shipped' ORDER BY a.total DESC",
-        integration_test_delay: 1500
+        integration_test_delay: VISUAL_DELAY_MS
     };
     await vscode.commands.executeCommand('rainbow-json.RBQL', test_task);
 
@@ -171,7 +188,7 @@ async function test_rbql_js(test_folder_uri) {
         { name: 'ALICE', rounded: 43 }
     ]);
     log_message('PASS: RBQL JS backend query returned expected JSON array');
-    await sleep(1500);
+    await sleep(VISUAL_DELAY_MS);
 }
 
 
@@ -185,7 +202,7 @@ async function test_rbql_python(test_folder_uri) {
     let test_task = {
         rbql_backend: 'python',
         rbql_query: "SELECT '[{}]'.format(a.service.upper()) AS svc, a.msg WHERE a.level != 'INFO' ORDER BY a.service",
-        integration_test_delay: 1500
+        integration_test_delay: VISUAL_DELAY_MS
     };
     await vscode.commands.executeCommand('rainbow-json.RBQL', test_task);
 
@@ -198,7 +215,7 @@ async function test_rbql_python(test_folder_uri) {
         { svc: '[BILLING]', msg: 'retry scheduled' }
     ]);
     log_message('PASS: RBQL Python backend query returned expected JSONL records');
-    await sleep(1500);
+    await sleep(VISUAL_DELAY_MS);
 }
 
 
@@ -214,7 +231,7 @@ async function test_disable_highlighting(test_folder_uri) {
     let dataset_ambient_before = tokens_before.filter(t => t.type === AMBIENT_TOKEN_TYPE && t.line >= 3 && t.line <= 8);
     assert.strictEqual(rainbow_before.length, 16, `Expected 16 highlighted tokens before disable, got ${rainbow_before.length}`);
     assert(dataset_ambient_before.length > 0, `Expected ambient tokens inside dataset lines 3-8 before disable, got ${dataset_ambient_before.length}`);
-    await sleep(1500);
+    await sleep(VISUAL_DELAY_MS);
 
     await vscode.commands.executeCommand('rainbow-json.Disable');
     await sleep(300);
@@ -222,7 +239,7 @@ async function test_disable_highlighting(test_folder_uri) {
     let tokens_after = await get_semantic_tokens_for_doc(doc);
     assert.strictEqual(tokens_after.length, 0, `Expected 0 semantic tokens on disabled doc so default syntax returns, got ${tokens_after.length}`);
     log_message('PASS: Disable Highlighting removed rainbow and ambient tokens on orders_dataset.json');
-    await sleep(1500);
+    await sleep(VISUAL_DELAY_MS);
 
     // Verify Disable only affects the current file and other JSON files remain highlighted.
     let other_uri = vscode.Uri.joinPath(test_folder_uri, 'json_files', 'events_stream.txt');
@@ -232,13 +249,13 @@ async function test_disable_highlighting(test_folder_uri) {
     let other_rainbow_tokens = other_tokens.filter(t => t.type !== AMBIENT_TOKEN_TYPE);
     assert.strictEqual(other_rainbow_tokens.length, 16, `Expected other file events_stream.txt to remain highlighted, got ${other_rainbow_tokens.length}`);
     log_message('PASS: Other file events_stream.txt remained highlighted after disabling orders_dataset.json');
-    await sleep(1500);
+    await sleep(VISUAL_DELAY_MS);
 }
 
 
 async function run() {
     try {
-        log_message('Starting Rainbow JSON integration tests');
+        log_message(`Starting Rainbow JSON integration tests (visual delay: ${VISUAL_DELAY_MS}ms)`);
         assert(vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length === 1, 'Expected test.code-workspace with 1 workspace folder');
         let test_folder_uri = vscode.workspace.workspaceFolders[0].uri;
 
