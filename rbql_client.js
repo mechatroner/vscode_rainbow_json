@@ -10,8 +10,6 @@ var global_css_style = null;
 
 var last_preview_message = null;
 
-var adjust_join_table_header_callback = null;
-
 var unwrap_input = false; // TODO make this flag a UI checkbox that re-draws preview on click
 
 function report_backend_language_change() {

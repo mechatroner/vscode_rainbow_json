@@ -57,8 +57,6 @@ let last_rbql_queries = new Map(); // Query history does not replace this struct
 var debug_log_output_channel = null;
 
 let extension_context = {
-    autodetection_temporarily_disabled_for_rbql: false,
-    dynamic_dialect_for_next_request: null,
     logging_enabled: false,
     logging_next_context_id: 1
 };
@@ -1043,15 +1041,11 @@ async function run_rbql_query(webview, input_path, backend_language, rbql_query,
             log_wrapper.log_simple_event('using web mode');
             let result_content = await rbql_query_web(rbql_query, rbql_context.input_document, unwrap_input, wrap_output, pretty_print, nested_table_path_parts, warnings);
             let output_doc_cfg = {content: result_content, language: 'json'};
-            extension_context.autodetection_temporarily_disabled_for_rbql = true;
             result_doc = await vscode.workspace.openTextDocument(output_doc_cfg);
             await send_report_to_webview(webview, null, null);
             await handle_rbql_result_file_web(result_doc, warnings);
-            extension_context.dynamic_dialect_for_next_request = null;
-            extension_context.autodetection_temporarily_disabled_for_rbql = false;
             log_wrapper.log_simple_event('finished OK');
         } catch (e) {
-            extension_context.autodetection_temporarily_disabled_for_rbql = false;
             let [error_type, error_msg] = rbql.exception_to_error_info(e);
             log_wrapper.log_simple_event('finished with error');
             await send_report_to_webview(webview, error_type, error_msg);
@@ -1071,15 +1065,11 @@ async function run_rbql_query(webview, input_path, backend_language, rbql_query,
         }
         try {
             let output_doc_cfg = {content: py_result.result_content, language: 'json'};
-            extension_context.autodetection_temporarily_disabled_for_rbql = true;
             let result_doc = await vscode.workspace.openTextDocument(output_doc_cfg);
             await send_report_to_webview(webview, null, null);
             await handle_rbql_result_file_web(result_doc, py_result.warnings);
-            extension_context.dynamic_dialect_for_next_request = null;
-            extension_context.autodetection_temporarily_disabled_for_rbql = false;
             log_wrapper.log_simple_event('finished OK');
         } catch (e) {
-            extension_context.autodetection_temporarily_disabled_for_rbql = false;
             log_wrapper.log_simple_event('finished with error');
             await send_report_to_webview(webview, 'Integration', e.message);
         }
