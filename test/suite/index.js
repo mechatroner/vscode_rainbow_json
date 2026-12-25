@@ -164,6 +164,7 @@ async function test_rbql_js(test_folder_uri) {
     await vscode.commands.executeCommand('rainbow-json.RBQL', test_task);
 
     let result_doc = await wait_for_new_result_editor(uri);
+    assert.strictEqual(result_doc.languageId, 'json');
     let parsed_rows = JSON.parse(result_doc.getText());
     assert.deepStrictEqual(parsed_rows, [
         { name: 'CAROL', rounded: 125 },
@@ -189,6 +190,7 @@ async function test_rbql_python(test_folder_uri) {
     await vscode.commands.executeCommand('rainbow-json.RBQL', test_task);
 
     let result_doc = await wait_for_new_result_editor(uri);
+    assert.strictEqual(result_doc.languageId, 'jsonl');
     let result_lines = result_doc.getText().trim().split(/\r?\n/);
     let parsed_rows = result_lines.map(line => JSON.parse(line));
     assert.deepStrictEqual(parsed_rows, [

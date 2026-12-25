@@ -126,7 +126,6 @@ class StackContextLogWrapper {
 }
 
 
-// FIXME Passing the entire document to BalancingIterator.add_fragment(text) triggers O(N^2) slicing/shift in rbql_json.js on large JSONL files; fix BalancingIterator upstream (see ~/RBQL/fix_n_square_iter.md) or chunk input.
 function parse_json_string_as_stream(text) {
     let balancing_iterator = new rbql_json.BalancingIterator();
     balancing_iterator.add_fragment(text);
@@ -852,7 +851,6 @@ async function rbql_query_web(query_text, input_document, unwrap_input, wrap_out
     }
     let join_tables_registry = null;
     let output_stream = new PseudoWritable();
-    // FIXME Passing the entire document as a single chunk triggers O(N^2) behavior in BalancingIterator for large JSONL streams (see ~/RBQL/fix_n_square_iter.md).
     let input_stream = stream.Readable.from([input_document.getText()]);
     let input_iterator = null;
     if (nested_table_path_parts !== null && nested_table_path_parts !== undefined) {
@@ -1033,6 +1031,7 @@ async function run_rbql_query(webview, input_path, backend_language, rbql_query,
     log_wrapper.log_simple_event('start');
     last_rbql_queries.set(file_path_to_query_key(input_path), rbql_query);
 
+    let output_language = wrap_output ? 'json' : 'jsonl';
     if (backend_language == 'js') {
         log_wrapper.log_simple_event('using js backend');
         let warnings = [];
@@ -1040,7 +1039,7 @@ async function run_rbql_query(webview, input_path, backend_language, rbql_query,
         try {
             log_wrapper.log_simple_event('using web mode');
             let result_content = await rbql_query_web(rbql_query, rbql_context.input_document, unwrap_input, wrap_output, pretty_print, nested_table_path_parts, warnings);
-            let output_doc_cfg = {content: result_content, language: 'json'};
+            let output_doc_cfg = {content: result_content, language: output_language};
             result_doc = await vscode.workspace.openTextDocument(output_doc_cfg);
             await send_report_to_webview(webview, null, null);
             await handle_rbql_result_file_web(result_doc, warnings);
@@ -1064,7 +1063,7 @@ async function run_rbql_query(webview, input_path, backend_language, rbql_query,
             return;
         }
         try {
-            let output_doc_cfg = {content: py_result.result_content, language: 'json'};
+            let output_doc_cfg = {content: py_result.result_content, language: output_language};
             let result_doc = await vscode.workspace.openTextDocument(output_doc_cfg);
             await send_report_to_webview(webview, null, null);
             await handle_rbql_result_file_web(result_doc, py_result.warnings);
