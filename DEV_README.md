@@ -36,6 +36,13 @@ node ./test/runTest.js
 ## Publishing
 
 ### VS Code Marketplace
+
+#### GitHub Actions Trusted Publishing (recommended)
+1. Bump `version` in `package.json` and update `CHANGELOG.md`.
+2. Commit and push to `main`.
+3. In GitHub, open **Actions → Publish Extension → Run workflow** (`.github/workflows/release.yml`). It runs `unit_tests.js`, packages the VSIX, and publishes via Marketplace Trusted Publishing (OIDC) without needing a PAT.
+
+#### Legacy PAT method (outdated — will stop working in Jan 2027)
 ```bash
 vsce publish minor -p <key>
 ```
