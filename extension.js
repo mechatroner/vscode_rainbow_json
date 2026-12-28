@@ -7,6 +7,7 @@ const stream = require('stream');
 const vscode = require('vscode');
 
 const json_parse = require('./json_parse');
+const document_model = require('./json_document_model');
 const rainbow_utils = require('./rainbow_utils');
 const rbql_json = require('./rbql_core/rbql-js/rbql_json.js');
 const rbql = require('./rbql_core/rbql-js/rbql.js');
@@ -14,7 +15,7 @@ const autodetect_json_dataset = require('./autodetect_json_dataset');
 
 let rainbow_token_event = null;
 
-let per_doc_dataset = new Map(); // Stores per-doc { is_json, has_dataset, dataset_path, keys_to_highlight } where keys_to_highlight holds reversed (leaf->root) key paths.
+let per_doc_dataset = new Map(); // Stores per-doc { is_json, has_dataset, dataset_path, keys_to_highlight, document_model } where keys_to_highlight holds reversed (leaf->root) key paths.
 let disabled_docs = new Set(); // Stores fileNames for which Rainbow JSON highlighting is manually disabled.
 let rbql_status_bar_button = null;
 
@@ -22,6 +23,8 @@ let client_html_template = null;
 let web_extension_uri = null;
 let vscode_rbql_script_path = null;
 
+
+// TODO support highligting of 2D array indices.
 
 // TODO Show path for jsonl and all autodetected files on hover.
 
@@ -656,7 +659,7 @@ function toggle_key_highlight(document, key_path) {
     let reversed_path = key_path.slice().reverse();
 
     if (!per_doc_dataset.has(document.fileName)) {
-        per_doc_dataset.set(document.fileName, { is_json: true, has_dataset: false, dataset_path: null, keys_to_highlight: [] });
+        per_doc_dataset.set(document.fileName, { is_json: true, has_dataset: false, dataset_path: null, keys_to_highlight: [], document_model: null });
     }
 
     let keys_list = per_doc_dataset.get(document.fileName).keys_to_highlight;
@@ -1277,6 +1280,19 @@ function build_reversed_quoted_key_path(dataset_path, key_path) {
 }
 
 
+function build_document_model_for_doc(document, log_wrapper) {
+    try {
+        let [lines, line_nums] = parse_document_range(vscode, document, new vscode.Range(0, 0, document.lineCount, 0));
+        let model = document_model.build_document_model(lines, line_nums);
+        log_wrapper.log_doc_event(`document model built: is_single_root=${model.is_single_root}, root_count=${model.root_count}, reverse_events=${model.reverse_events.length}`, document);
+        return model;
+    } catch (e) {
+        log_wrapper.log_doc_event(`failed to build document model: ${e}`, document);
+        return null;
+    }
+}
+
+
 function autodetect_and_cache_highlight_keys(document, logging_context_id=null) {
     let log_wrapper = new StackContextLogWrapper('autodetecting highlight keys', logging_context_id);
     if (!is_eligible_doc(document)) {
@@ -1304,13 +1320,15 @@ function autodetect_and_cache_highlight_keys(document, logging_context_id=null) 
         [is_single_object, dataset_path, dataset_records, is_json] = autodetect_dataset(doc_text, min_dataset_size, min_keys_count);
     } catch (e) {
         log_wrapper.log_doc_event(`abort: failed to parse document: ${e}`, document);
-        per_doc_dataset.set(document.fileName, { is_json: false, has_dataset: false, dataset_path: null, keys_to_highlight: [] });
+        per_doc_dataset.set(document.fileName, { is_json: false, has_dataset: false, dataset_path: null, keys_to_highlight: [], document_model: null });
         return;
     }
 
+    let doc_model = is_json ? build_document_model_for_doc(document, log_wrapper) : null;
+
     if (!dataset_records) {
         log_wrapper.log_doc_event(`no json dataset detected (is_json=${is_json})`, document);
-        per_doc_dataset.set(document.fileName, { is_json: is_json, has_dataset: false, dataset_path: null, keys_to_highlight: [] });
+        per_doc_dataset.set(document.fileName, { is_json: is_json, has_dataset: false, dataset_path: null, keys_to_highlight: [], document_model: doc_model });
         return;
     }
 
@@ -1319,7 +1337,7 @@ function autodetect_and_cache_highlight_keys(document, logging_context_id=null) 
     log_wrapper.log_doc_event(`number of frequent keys found in dataset: ${top_key_paths.length}`, document);
 
     let keys_to_highlight = top_key_paths.map(build_reversed_quoted_key_path.bind(null, dataset_path));
-    per_doc_dataset.set(document.fileName, { is_json: true, has_dataset: true, dataset_path: dataset_path, keys_to_highlight: keys_to_highlight });
+    per_doc_dataset.set(document.fileName, { is_json: true, has_dataset: true, dataset_path: dataset_path, keys_to_highlight: keys_to_highlight, document_model: doc_model });
 }
 
 
@@ -1387,7 +1405,9 @@ function use_as_dataset_root() {
     }
 
     log_wrapper.log_doc_event(`dataset root selected: path=${JSON.stringify(target_path)}, keys=${keys_to_highlight.length}`, document);
-    per_doc_dataset.set(document.fileName, { is_json: true, has_dataset: true, dataset_path: target_path, keys_to_highlight: keys_to_highlight });
+    let existing_dataset = per_doc_dataset.get(document.fileName);
+    let existing_model = existing_dataset ? existing_dataset.document_model : null;
+    per_doc_dataset.set(document.fileName, { is_json: true, has_dataset: true, dataset_path: target_path, keys_to_highlight: keys_to_highlight, document_model: existing_model });
     disabled_docs.delete(document.fileName);
     reregister_semantic_token_provider();
     update_active_doc_ui(document, log_wrapper.context_id);

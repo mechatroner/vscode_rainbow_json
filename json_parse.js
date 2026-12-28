@@ -202,6 +202,7 @@ class RainbowJsonNode {
     // * start_position:      Position
     constructor(node_type, parent_key, parent_key_position, parent_array_index, start_position) {
         this.node_type = node_type;
+        // FIXME consider renaming parent_key -> parent_key_raw and storing parent_key_parsed as JSON.parse(<raw_key>).
         this.parent_key = parent_key; // Key can be null for array or for the root node.
         this.parent_key_position = parent_key_position;
         this.parent_array_index = parent_array_index; // null value means it is not an array element but was mapped directly by the key.
@@ -598,4 +599,4 @@ function parse_json_objects(lines, line_nums) {
     return records;
 }
 
-module.exports = { tokenize_json_line, parse_json_objects, JsonTokenizerError, JsonSyntaxError, JsonIncompleteError, RainbowJsonNode};
+module.exports = { tokenize_json_line, parse_json_objects, JsonTokenizerError, JsonSyntaxError, JsonIncompleteError, RainbowJsonNode, SCALAR_NODE_TYPE };

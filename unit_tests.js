@@ -1,5 +1,6 @@
 // Import the tokenize_line function
 const { tokenize_json_line, parse_json_objects, JsonTokenizerError, JsonSyntaxError, JsonIncompleteError } = require('./json_parse.js');
+const document_model = require('./json_document_model.js');
 const rainbow_utils = require('./rainbow_utils.js');
 const autodetect_json_dataset = require('./autodetect_json_dataset');
 const fs = require('fs');
@@ -803,6 +804,129 @@ test('find_node_by_path locates root, nested keys, array indices, and returns nu
     assertEquals(items_node.end_position.line, 3);
     assertEquals(rainbow_utils.find_node_by_path(root, ['groups', 1, 'items']), null);
     assertEquals(rainbow_utils.find_node_by_path(root, ['missing']), null);
+});
+
+test('document_model reverse lookup for nested object and array', () => {
+    const lines = [
+        '{',
+        '  "meta": {"v": 1, "0": {}},',
+        '  "rows": [',
+        '    ["Alice", 34],',
+        '    ["Bob", 28]',
+        '  ]',
+        '}'
+    ];
+    const model = document_model.build_document_model(lines, lines.map((_, idx) => idx));
+    assertEquals(model.is_single_root, true);
+    assertEquals(model.root_count, 1);
+
+    // String key "0" stays a string segment distinct from numeric array index 0
+    const str_zero = model.get_active_path_node_at_position({ line: 1, character: 24 });
+    assert(str_zero !== null);
+    assertArraysAreEqual(str_zero.toArray(), ['meta', '0']);
+    assertEquals(str_zero.node_type, 'OBJECT');
+
+    // Reverse lookup across start/end/parent boundaries
+    const inside_row0 = model.get_active_path_node_at_position({ line: 3, character: 6 });
+    assert(inside_row0 !== null);
+    assertArraysAreEqual(inside_row0.toArray(), ['rows', 0]);
+    assertEquals(inside_row0.node_type, 'ARRAY');
+    assertEquals(inside_row0.depth, 2);
+    assertEquals(inside_row0.start.line, 3);
+    assertEquals(inside_row0.start.character, 4);
+
+    // Exactly on closing ']' (inclusive) is still inside row 0
+    const on_row0_close = model.get_active_path_node_at_position({ line: 3, character: 16 });
+    assert(on_row0_close !== null);
+    assertArraysAreEqual(on_row0_close.toArray(), ['rows', 0]);
+
+    // Immediately after closing ']' (exclusive end) is back in 'rows'
+    const after_row0 = model.get_active_path_node_at_position({ line: 3, character: 17 });
+    assert(after_row0 !== null);
+    assertArraysAreEqual(after_row0.toArray(), ['rows']);
+    assertEquals(after_row0.depth, 1);
+
+    // Start of line between rows is inside 'rows'
+    const between_rows = model.get_active_path_node_at_position({ line: 4, character: 0 });
+    assert(between_rows !== null);
+    assertArraysAreEqual(between_rows.toArray(), ['rows']);
+
+    // Outside root after closing '}'
+    assertEquals(model.get_active_path_node_at_position({ line: 6, character: 1 }), null);
+});
+
+test('document_model handles 2D array root and stream of arrays', () => {
+    const lines_2d = [
+        '[',
+        '  ["Alice", 34],',
+        '  ["Bob", 28]',
+        ']'
+    ];
+    const model_2d = document_model.build_document_model(lines_2d, lines_2d.map((_, idx) => idx));
+    assertEquals(model_2d.is_single_root, true);
+    assertEquals(model_2d.root_count, 1);
+    assertArraysAreEqual(model_2d.get_active_path_node_at_position({ line: 1, character: 5 }).toArray(), [0]);
+    assertArraysAreEqual(model_2d.get_active_path_node_at_position({ line: 2, character: 0 }).toArray(), []);
+    assertArraysAreEqual(model_2d.get_active_path_node_at_position({ line: 2, character: 5 }).toArray(), [1]);
+
+    const stream_lines = [
+        '["Alice", 34]',
+        '["Bob", 28]'
+    ];
+    const stream_model = document_model.build_document_model(stream_lines, stream_lines.map((_, idx) => idx));
+    assertEquals(stream_model.is_single_root, false);
+    assertEquals(stream_model.root_count, 2);
+
+    const rec0 = stream_model.get_active_path_node_at_position({ line: 0, character: 3 });
+    assert(rec0 !== null);
+    assertEquals(rec0.root_index, 0);
+    assertArraysAreEqual(rec0.toArray(), []);
+    assertEquals(stream_model.get_active_path_node_at_position({ line: 1, character: 0 }).root_index, 1);
+});
+
+test('document_model handles empty containers, empty input, and syntax errors', () => {
+    const empty_model = document_model.build_document_model(['   ', ''], [0, 1]);
+    assertEquals(empty_model.is_single_root, false);
+    assertEquals(empty_model.root_count, 0);
+    assertEquals(empty_model.reverse_events.length, 0);
+    assertEquals(empty_model.get_event_index_at_position({ line: 0, character: 0 }), -1);
+
+    const empty_obj = document_model.build_document_model(['{"a": {}, "b": []}'], [0]);
+    assertEquals(empty_obj.is_single_root, true);
+    assertArraysAreEqual(empty_obj.get_active_path_node_at_position({ line: 0, character: 7 }).toArray(), ['a']);
+    assertArraysAreEqual(empty_obj.get_active_path_node_at_position({ line: 0, character: 16 }).toArray(), ['b']);
+
+    // Top-level scalar produces no container roots
+    const scalar_model = document_model.build_document_model(['42'], [0]);
+    assertEquals(scalar_model.is_single_root, false);
+    assertEquals(scalar_model.root_count, 0);
+
+    // Syntax errors delegated from json_parse.parse_json_objects
+    assertThrows(() => document_model.build_document_model(['{"a": [1, 2}}'], [0]), 'mismatched close', JsonSyntaxError);
+    assertThrows(() => document_model.build_document_model(['{"a": 1,}'], [0]), 'trailing comma', JsonSyntaxError);
+});
+
+test('document_model handles escaped keys and multi-line row start tracking', () => {
+    const lines = [
+        '{',
+        '  "a\\"b": [',
+        '    [',
+        '      "x",',
+        '      "y"',
+        '    ]',
+        '  ]',
+        '}'
+    ];
+    const model = document_model.build_document_model(lines, lines.map((_, idx) => idx));
+    assertEquals(model.is_single_root, true);
+
+    // Querying mid-row reports the exact start position of the enclosing row container
+    const mid_row = model.get_active_path_node_at_position({ line: 4, character: 6 });
+    assert(mid_row !== null);
+    assertArraysAreEqual(mid_row.toArray(), ['a"b', 0]);
+    assertEquals(mid_row.start.line, 2);
+    assertEquals(mid_row.start.character, 4);
+    assertEquals(model.get_active_path_node_at_position({ line: 0, character: 0 }).depth, 0);
 });
 
 // Parse command line arguments
