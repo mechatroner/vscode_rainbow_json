@@ -14,10 +14,16 @@ const rbql = require('./rbql_core/rbql-js/rbql.js');
 const autodetect_json_dataset = require('./autodetect_json_dataset');
 
 let rainbow_token_event = null;
+let active_token_provider = null;
 
 let per_doc_dataset = new Map(); // Stores per-doc { is_json, has_dataset, dataset_path, keys_to_highlight, document_model } where keys_to_highlight holds reversed (leaf->root) key paths.
+let pending_doc_model_updates = new Map(); // Stores fileName -> setTimeout handle for debounced document_model rebuilds.
 let disabled_docs = new Set(); // Stores fileNames for which Rainbow JSON highlighting is manually disabled.
 let rbql_status_bar_button = null;
+
+const small_doc_model_update_debounce_ms = 300;
+const large_doc_model_update_debounce_ms = 3000;
+const large_doc_line_count_threshold = 20000;
 
 let client_html_template = null;
 let web_extension_uri = null;
@@ -331,8 +337,9 @@ function push_current_node(document, keys_to_highlight, node, current_path, last
 }
 
 // Returns the root-to-object quoted object key path using doc_model so partial viewport slices keep exact ancestor context.
-function get_initial_quoted_key_path(doc_model, full_object) {
-    if (!doc_model || !full_object.start_position) {
+function get_initial_quoted_key_path(doc_model, document_version, full_object) {
+    // Verify document_version matches just in case, even though handle_doc_change is expected to invalidate/update the model on edit.
+    if (!doc_model || doc_model.document_version !== document_version || !full_object.start_position) {
         return [];
     }
     let event_idx = doc_model.get_object_start_event_index_at_position(full_object.start_position);
@@ -506,6 +513,16 @@ function update_active_doc_ui(vscode_doc, logging_context_id=null) {
 class RainbowTokenProvider {
     // We don't utilize typescript `implement` interface keyword, because TS doesn't seem to be exporting interfaces to JS (unlike classes).
     constructor() {
+        this._on_did_change_semantic_tokens = new vscode.EventEmitter();
+        this.onDidChangeSemanticTokens = this._on_did_change_semantic_tokens.event;
+    }
+
+    refresh() {
+        this._on_did_change_semantic_tokens.fire();
+    }
+
+    dispose() {
+        this._on_did_change_semantic_tokens.dispose();
     }
 
     async provideDocumentRangeSemanticTokens(document, range, _token) {
@@ -539,7 +556,7 @@ class RainbowTokenProvider {
         let wipeout_range = get_wipeout_range(document, full_objects, parsing_range);
         let lastPushedPosition = parsing_range.start;
         for (let full_object of full_objects) {
-            let initial_path = get_initial_quoted_key_path(doc_model, full_object);
+            let initial_path = get_initial_quoted_key_path(doc_model, document.version, full_object);
             // TODO consider passing extracted lines array instead of document itself or consider not extracting lines in the first place.
             lastPushedPosition = push_node_tokens(document, keys_to_highlight, full_object, initial_path, lastPushedPosition, wipeout_range, builder, ambient_ranges);
         }
@@ -580,6 +597,10 @@ function reregister_semantic_token_provider() {
     if (rainbow_token_event !== null) {
         rainbow_token_event.dispose();
     }
+    if (active_token_provider !== null) {
+        active_token_provider.dispose();
+    }
+    active_token_provider = token_provider;
     // TODO handle jsonc - needs parser adjustment. Also add jsonc to "configurationDefaults":"editor.semanticHighlighting.enabled" list.
     let document_selector = [{ language: "json" }, { language: "jsonl" }, { language: "plaintext" }];
     rainbow_token_event = vscode.languages.registerDocumentRangeSemanticTokensProvider(document_selector, token_provider, tokens_legend);
@@ -590,6 +611,10 @@ function disable_dynamic_semantic_tokenization() {
     if (rainbow_token_event !== null) {
         rainbow_token_event.dispose();
         rainbow_token_event = null;
+    }
+    if (active_token_provider !== null) {
+        active_token_provider.dispose();
+        active_token_provider = null;
     }
     if (wipeout_enforcer_ambient_decoration) {
         wipeout_enforcer_ambient_decoration.dispose();
@@ -1303,8 +1328,8 @@ function build_reversed_quoted_key_path(dataset_path, key_path) {
 function build_document_model_for_doc(document, log_wrapper) {
     try {
         let [lines, line_nums] = parse_document_range(vscode, document, new vscode.Range(0, 0, document.lineCount, 0));
-        let model = document_model.build_document_model(lines, line_nums);
-        log_wrapper.log_doc_event(`document model built: is_single_root=${model.is_single_root}, root_count=${model.root_count}, reverse_events=${model.reverse_events.length}`, document);
+        let model = document_model.build_document_model(lines, line_nums, document.version);
+        log_wrapper.log_doc_event(`document model built: version=${model.document_version}, is_single_root=${model.is_single_root}, root_count=${model.root_count}, reverse_events=${model.reverse_events.length}`, document);
         return model;
     } catch (e) {
         log_wrapper.log_doc_event(`failed to build document model: ${e}`, document);
@@ -1479,6 +1504,58 @@ async function handle_doc_open(vscode_doc) {
 }
 
 
+function clear_pending_doc_model_updates() {
+    for (let timer_id of pending_doc_model_updates.values()) {
+        clearTimeout(timer_id);
+    }
+    pending_doc_model_updates.clear();
+}
+
+
+function rebuild_doc_model_on_debounce(document) {
+    let file_name = document.fileName;
+    pending_doc_model_updates.delete(file_name);
+    if (document.isClosed) {
+        return;
+    }
+    let current_dataset = per_doc_dataset.get(file_name);
+    if (!current_dataset || !current_dataset.is_json) {
+        return;
+    }
+    let log_wrapper = new StackContextLogWrapper('update document model');
+    current_dataset.document_model = build_document_model_for_doc(document, log_wrapper);
+    if (current_dataset.document_model !== null && active_token_provider !== null) {
+        active_token_provider.refresh();
+    }
+}
+
+
+function handle_doc_change(event) {
+    let document = event.document;
+    // VS Code fires onDidChangeTextDocument for metadata/dirty-state changes with empty contentChanges.
+    if (!event.contentChanges || !event.contentChanges.length) {
+        return;
+    }
+    if (!is_eligible_doc(document) || !is_supported_language(document.languageId)) {
+        return;
+    }
+    let file_name = document.fileName;
+    let doc_dataset = per_doc_dataset.get(file_name);
+    if (!doc_dataset || !doc_dataset.is_json) {
+        return;
+    }
+    // Drop the stale model immediately so edits before the debounce fires cannot match shifted positions.
+    doc_dataset.document_model = null;
+    let existing_timer = pending_doc_model_updates.get(file_name);
+    if (existing_timer !== undefined) {
+        clearTimeout(existing_timer);
+    }
+    let debounce_ms = document.lineCount >= large_doc_line_count_threshold ? large_doc_model_update_debounce_ms : small_doc_model_update_debounce_ms;
+    let timer_id = setTimeout(rebuild_doc_model_on_debounce, debounce_ms, document);
+    pending_doc_model_updates.set(file_name, timer_id);
+}
+
+
 function update_extension_config() {
     let config = vscode.workspace.getConfiguration('rainbow-json');
     let logging_enabled_before = extension_context.logging_enabled;
@@ -1537,6 +1614,7 @@ async function activate(context) {
     });
 
     let doc_open_event = vscode.workspace.onDidOpenTextDocument(handle_doc_open);
+    let doc_change_event = vscode.workspace.onDidChangeTextDocument(handle_doc_change);
     let switch_event = vscode.window.onDidChangeActiveTextEditor(handle_editor_switch);
     let config_change_event = vscode.workspace.onDidChangeConfiguration(update_extension_config);
 
@@ -1546,6 +1624,7 @@ async function activate(context) {
     context.subscriptions.push(use_as_dataset_root_disposable);
     context.subscriptions.push(rbql_cmd);
     context.subscriptions.push(doc_open_event);
+    context.subscriptions.push(doc_change_event);
     context.subscriptions.push(switch_event);
     context.subscriptions.push(config_change_event);
 
@@ -1557,6 +1636,7 @@ async function activate(context) {
 }
 
 function deactivate() {
+    clear_pending_doc_model_updates();
     disable_dynamic_semantic_tokenization();
     if (rbql_status_bar_button) {
         rbql_status_bar_button.dispose();

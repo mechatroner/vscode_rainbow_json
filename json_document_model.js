@@ -66,10 +66,11 @@ class DocumentModel {
     // Reverse sorted boundary-event index for container nodes in a parsed JSON document.
     // Event positions use inclusive start and exclusive end (closing col + 1).
     // TODO: add forward map (path -> range) for wipeout range lookup if needed.
-    constructor(reverse_events, is_single_root, root_count) {
+    constructor(reverse_events, is_single_root, root_count, document_version=null) {
         this.reverse_events = reverse_events;
         this.is_single_root = is_single_root;
         this.root_count = root_count;
+        this.document_version = document_version;
         // Maps exact container opening positions to their EVENT_START index in reverse_events.
         // Only start events are stored (each opening '{'/'[' position is unique, avoiding
         // collisions with an adjacent container's exclusive 'end' in e.g. '{"a":1}{"b":2}').
@@ -145,14 +146,14 @@ function collect_container_events(node, parent_path_node, root_index, events) {
 // * lines:     string[]
 // * line_nums: number[]
 // * returns:   DocumentModel
-function build_document_model(lines, line_nums) {
+function build_document_model(lines, line_nums, document_version=null) {
     let full_objects = json_parse.parse_json_objects(lines, line_nums);
     let reverse_events = [];
     for (let root_index = 0; root_index < full_objects.length; root_index++) {
         collect_container_events(full_objects[root_index], null, root_index, reverse_events);
     }
     let is_single_root = (full_objects.length === 1);
-    return new DocumentModel(reverse_events, is_single_root, full_objects.length);
+    return new DocumentModel(reverse_events, is_single_root, full_objects.length, document_version);
 }
 
 
