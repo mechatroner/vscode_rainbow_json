@@ -335,7 +335,11 @@ function get_initial_quoted_key_path(doc_model, full_object) {
     if (!doc_model || !full_object.start_position) {
         return [];
     }
-    let path_node = doc_model.get_active_path_node_at_position(full_object.start_position);
+    let event_idx = doc_model.get_object_start_event_index_at_position(full_object.start_position);
+    if (event_idx === null) {
+        return [];
+    }
+    let path_node = doc_model.reverse_events[event_idx].path_node;
     if (!path_node) {
         return [];
     }

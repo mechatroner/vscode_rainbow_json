@@ -893,7 +893,7 @@ test('document_model handles empty containers, empty input, and syntax errors', 
     assertEquals(empty_model.root_count, 0);
     assertEquals(empty_model.reverse_events.length, 0);
     assertEquals(empty_model.get_event_index_covering_position({ line: 0, character: 0 }), -1);
-    assertEquals(empty_model.get_event_index_at_position({ line: 0, character: 0 }), null);
+    assertEquals(empty_model.get_object_start_event_index_at_position({ line: 0, character: 0 }), null);
 
     const empty_obj = document_model.build_document_model(['{"a": {}, "b": []}'], [0]);
     assertEquals(empty_obj.is_single_root, true);
@@ -935,7 +935,7 @@ test('document_model handles escaped keys and multi-line row start tracking', ()
 });
 
 // AI-GENERATED UNIT TEST
-test('document_model exact-position get_event_index_at_position lookup', () => {
+test('document_model exact-position get_object_start_event_index_at_position lookup', () => {
     const lines = [
         '{',
         '  "rows": [',
@@ -946,17 +946,17 @@ test('document_model exact-position get_event_index_at_position lookup', () => {
     const model = document_model.build_document_model(lines, lines.map((_, idx) => idx));
 
     // Exact 'start' event positions
-    assertEquals(model.get_event_index_at_position({ line: 0, character: 0 }), 0);
-    assertEquals(model.get_event_index_at_position({ line: 2, character: 4 }), 2);
-    // Exact exclusive 'end' event position for row 0
-    assertEquals(model.get_event_index_at_position({ line: 2, character: 17 }), 3);
-    // Interior position has no exact event (while covering lookup finds row 0)
-    assertEquals(model.get_event_index_at_position({ line: 2, character: 8 }), null);
+    assertEquals(model.get_object_start_event_index_at_position({ line: 0, character: 0 }), 0);
+    assertEquals(model.get_object_start_event_index_at_position({ line: 2, character: 4 }), 2);
+    // Exclusive 'end' event positions are not stored in the start-event map
+    assertEquals(model.get_object_start_event_index_at_position({ line: 2, character: 17 }), null);
+    // Interior position has no exact start event (while covering lookup finds row 0)
+    assertEquals(model.get_object_start_event_index_at_position({ line: 2, character: 8 }), null);
     assertEquals(model.get_event_index_covering_position({ line: 2, character: 8 }), 2);
 
     // Adjacent stream objects where exclusive end of object 0 equals start of object 1
     const adjacent_model = document_model.build_document_model(['{"a":1}{"b":2}'], [0]);
-    const boundary_idx = adjacent_model.get_event_index_at_position({ line: 0, character: 7 });
+    const boundary_idx = adjacent_model.get_object_start_event_index_at_position({ line: 0, character: 7 });
     assertEquals(boundary_idx, 2);
     assertEquals(adjacent_model.reverse_events[boundary_idx].event_type, 'start');
     assertEquals(adjacent_model.reverse_events[boundary_idx].path_node.root_index, 1);

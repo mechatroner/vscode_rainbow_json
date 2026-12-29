@@ -70,12 +70,14 @@ class DocumentModel {
         this.reverse_events = reverse_events;
         this.is_single_root = is_single_root;
         this.root_count = root_count;
-        this.event_index_by_position = new Map();
+        // Maps exact container opening positions to their EVENT_START index in reverse_events.
+        // Only start events are stored (each opening '{'/'[' position is unique, avoiding
+        // collisions with an adjacent container's exclusive 'end' in e.g. '{"a":1}{"b":2}').
+        this.object_start_event_index_by_position = new Map();
         for (let i = 0; i < reverse_events.length; i++) {
-            // Iterating in order lets a later event overwrite an earlier one at the same position
-            // (e.g. an adjacent 'start' sharing an exclusive 'end' in '{"a":1}{"b":2}'),
-            // matching get_event_index_covering_position().
-            this.event_index_by_position.set(make_position_key(reverse_events[i].position), i);
+            if (reverse_events[i].event_type === EVENT_START) {
+                this.object_start_event_index_by_position.set(make_position_key(reverse_events[i].position), i);
+            }
         }
     }
 
@@ -97,12 +99,13 @@ class DocumentModel {
         return result;
     }
 
-    // Exact-position lookup in reverse_events; returns the event index or null if no event starts/ends at position.
-    get_event_index_at_position(position) {
-        let idx = this.event_index_by_position.get(make_position_key(position));
+    // Exact-position lookup for a container opening ('start') event; returns the event index or null if not found.
+    get_object_start_event_index_at_position(position) {
+        let idx = this.object_start_event_index_by_position.get(make_position_key(position));
         return idx !== undefined ? idx : null;
     }
 
+    // FIXME consider if we need this method, remove if not.
     // Reverse lookup: returns the active PathNode enclosing position, or null if outside any container.
     get_active_path_node_at_position(position) {
         let idx = this.get_event_index_covering_position(position);
