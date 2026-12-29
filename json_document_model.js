@@ -127,14 +127,7 @@ function collect_container_events(node, parent_path_node, root_index, events) {
     // either their object property name or their enclosing array index.
     if (parent_path_node !== null) {
         depth = parent_path_node.depth + 1;
-        if (node.parent_key !== null) {
-            // json_parse stores parent_key as the raw JSON string token (including quotes
-            // and escape sequences, e.g. '"a\\"b"'); JSON.parse unquotes/unescapes it to
-            // match unquoted path segments used elsewhere (e.g. rainbow_utils.find_node_by_path).
-            segment = JSON.parse(node.parent_key);
-        } else {
-            segment = node.parent_array_index;
-        }
+        segment = node.parent_key !== null ? node.parent_key : node.parent_array_index;
     }
     let start_pos = { line: node.start_position.line, character: node.start_position.character };
     let end_pos = { line: node.end_position.line, character: node.end_position.character + 1 };

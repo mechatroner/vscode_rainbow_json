@@ -200,10 +200,10 @@ class RainbowJsonNode {
     // Signature:
     // * parent_key_position: Position|null
     // * start_position:      Position
-    constructor(node_type, parent_key, parent_key_position, parent_array_index, start_position) {
+    constructor(node_type, raw_parent_key, parent_key_position, parent_array_index, start_position) {
         this.node_type = node_type;
-        // FIXME consider renaming parent_key -> parent_key_raw and storing parent_key_parsed as JSON.parse(<raw_key>).
-        this.parent_key = parent_key; // Key can be null for array or for the root node.
+        this.raw_parent_key = raw_parent_key; // Raw JSON string token (with quotes/escapes); null for array elements or root node.
+        this.parent_key = raw_parent_key !== null ? JSON.parse(raw_parent_key) : null;
         this.parent_key_position = parent_key_position;
         this.parent_array_index = parent_array_index; // null value means it is not an array element but was mapped directly by the key.
         this.start_position = start_position;
@@ -221,10 +221,10 @@ class RainbowJsonNode {
     }
 
     getParentKeyRange() {
-        if (this.parent_key_position === null || this.parent_key === null) {
+        if (this.parent_key_position === null || this.raw_parent_key === null) {
             return null;
         }
-        return new Range(this.parent_key_position, new Position(this.parent_key_position.line, this.parent_key_position.character + this.parent_key.length));
+        return new Range(this.parent_key_position, new Position(this.parent_key_position.line, this.parent_key_position.character + this.raw_parent_key.length));
     }
 
     // Returns the full range from parent_key_position (if present) or start_position through end_position, including any colon/whitespace between key and value.
@@ -462,7 +462,7 @@ function consume_json_record(tokens, token_idx) {
     }
     
     let root_node_type = start_token.brace_open ? OBJECT_NODE_TYPE : ARRAY_NODE_TYPE;
-    let root = new RainbowJsonNode(root_node_type, /*parent_key=*/null, /*parent_key_position=*/null, /*parent_array_index=*/null, new Position(start_token.line_num, start_token.position));
+    let root = new RainbowJsonNode(root_node_type, /*raw_parent_key=*/null, /*parent_key_position=*/null, /*parent_array_index=*/null, new Position(start_token.line_num, start_token.position));
     
     let pda_stack = [new PDAStackFrame(root)];
     if (root_node_type === OBJECT_NODE_TYPE) {

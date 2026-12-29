@@ -109,7 +109,7 @@ function find_container_path_at_position_recursive(node, position, current_path)
     }
     let next_path = current_path.slice();
     if (node.parent_key !== null) {
-        next_path.push(JSON.parse(node.parent_key));
+        next_path.push(node.parent_key);
     } else if (node.parent_array_index !== null) {
         next_path.push(node.parent_array_index);
     }
@@ -140,7 +140,7 @@ function find_node_by_path(root_node, path_parts) {
         let next = null;
         if (typeof part === 'string') {
             for (let child of current.children) {
-                if (child.parent_key !== null && JSON.parse(child.parent_key) === part) {
+                if (child.parent_key !== null && child.parent_key === part) {
                     next = child;
                     break;
                 }

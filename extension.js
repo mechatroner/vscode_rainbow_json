@@ -316,7 +316,7 @@ function push_current_node(document, keys_to_highlight, node, current_path, last
     let start_line = node.parent_key_position.line;
     let end_line = start_line;
     let start_col = node.parent_key_position.character;
-    let end_col = start_col + node.parent_key.length;
+    let end_col = start_col + node.raw_parent_key.length;
     if (node.node_type === 'SCALAR' && node.value !== null) {
         // For scalar nodes highlight the whole key-value pair.
         end_line = node.end_position.line;
@@ -358,8 +358,8 @@ function get_initial_quoted_key_path(doc_model, full_object) {
 // * ambient_ranges:     vscode.Range[]
 function push_node_tokens(document, keys_to_highlight, node, path, lastPushedPosition, wipeout_range, builder, ambient_ranges) {
     path = path.slice();
-    if (node.parent_key) { // Arrays elements don't have parent_key, so path doesn't change which is exactly what is needed.
-        path.push(node.parent_key);
+    if (node.raw_parent_key) { // Arrays elements don't have raw_parent_key, so path doesn't change which is exactly what is needed.
+        path.push(node.raw_parent_key);
         lastPushedPosition = push_current_node(document, keys_to_highlight, node, path, lastPushedPosition, wipeout_range, builder, ambient_ranges);
     }
     for (let child of node.children) {
@@ -623,8 +623,8 @@ function disable_highlighting_for_active_doc() {
 
 function find_key_path_at_position(node, position, current_path) {
     current_path = current_path.slice();
-    if (node.parent_key) {
-        current_path.push(node.parent_key);
+    if (node.raw_parent_key) {
+        current_path.push(node.raw_parent_key);
         let parent_key_range = node.getParentKeyRange();
         if (parent_key_range && parent_key_range.contains(position)) {
             return current_path;

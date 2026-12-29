@@ -422,7 +422,8 @@ test('Parse simple object with one key-value', () => {
     const result = parse_json_objects(['{"name": "John"}'], [1]);
     assertEquals(result.length, 1);
     assertEquals(result[0].children.length, 1);
-    assertEquals(result[0].children[0].parent_key, '"name"');
+    assertEquals(result[0].children[0].raw_parent_key, '"name"');
+    assertEquals(result[0].children[0].parent_key, 'name');
     assertEquals(result[0].children[0].value, '"John"');
 });
 
@@ -430,9 +431,12 @@ test('Parse object with multiple keys', () => {
     const result = parse_json_objects(['{"name": "John", "age": 30, "active": true}'], [1]);
     assertEquals(result.length, 1);
     assertEquals(result[0].children.length, 3);
-    assertEquals(result[0].children[0].parent_key, '"name"');
-    assertEquals(result[0].children[1].parent_key, '"age"');
-    assertEquals(result[0].children[2].parent_key, '"active"');
+    assertEquals(result[0].children[0].raw_parent_key, '"name"');
+    assertEquals(result[0].children[0].parent_key, 'name');
+    assertEquals(result[0].children[1].raw_parent_key, '"age"');
+    assertEquals(result[0].children[1].parent_key, 'age');
+    assertEquals(result[0].children[2].raw_parent_key, '"active"');
+    assertEquals(result[0].children[2].parent_key, 'active');
 });
 
 test('Parse simple array with scalars', () => {
@@ -504,7 +508,8 @@ test('Parse deeply nested structure', () => {
     node = node.children[0];
     assertEquals(node.node_type, 'SCALAR', 'Level 4');
     assertEquals(node.value, '1');
-    assertEquals(node.parent_key, '"d"');
+    assertEquals(node.raw_parent_key, '"d"');
+    assertEquals(node.parent_key, 'd');
     assertEquals(node.parent_key_position.line, 1);
     assertEquals(node.parent_key_position.character, 19);
 });
