@@ -577,7 +577,7 @@ function group_tokens_into_full_object_groups(tokens) {
 }
 
 
-// Parses all complete JSON container records from the given lines and line numbers.
+// Parses all complete JSON container objects from the given lines and line numbers.
 // Signature:
 // * lines:     string[]
 // * line_nums: number[]
@@ -589,14 +589,14 @@ function parse_json_objects(lines, line_nums) {
         tokenize_json_line_in_place(lines[i], line_nums[i], tokens);
     }
     let token_object_groups = group_tokens_into_full_object_groups(tokens);
-    let records = [];
+    let full_objects = [];
     for (let token_object_group of token_object_groups) {
-        let [current_record, token_idx] = consume_json_record(tokens, token_object_group.first_token_idx);
+        let [full_object, token_idx] = consume_json_record(tokens, token_object_group.first_token_idx);
         assert(token_idx === token_object_group.last_token_idx + 1, "Token index does not match expected last token index");
-        current_record.relative_depth = token_object_group.relative_depth;
-        records.push(current_record);
+        full_object.relative_depth = token_object_group.relative_depth;
+        full_objects.push(full_object);
     }
-    return records;
+    return full_objects;
 }
 
 module.exports = { tokenize_json_line, parse_json_objects, JsonTokenizerError, JsonSyntaxError, JsonIncompleteError, RainbowJsonNode, SCALAR_NODE_TYPE };

@@ -13,6 +13,11 @@ function compare_positions(a, b) {
 }
 
 
+function make_position_key(position) {
+    return `${position.line}:${position.character}`;
+}
+
+
 class PathNode {
     // Immutable parent-linked path node identifying a JSON container from its top-level root.
     // * parent:     PathNode|null
@@ -65,10 +70,17 @@ class DocumentModel {
         this.reverse_events = reverse_events;
         this.is_single_root = is_single_root;
         this.root_count = root_count;
+        this.event_index_by_position = new Map();
+        for (let i = 0; i < reverse_events.length; i++) {
+            // Iterating in order lets a later event overwrite an earlier one at the same position
+            // (e.g. an adjacent 'start' sharing an exclusive 'end' in '{"a":1}{"b":2}'),
+            // matching get_event_index_covering_position().
+            this.event_index_by_position.set(make_position_key(reverse_events[i].position), i);
+        }
     }
 
     // Binary searches reverse_events for the last event with event.position <= position; returns -1 if none.
-    get_event_index_at_position(position) {
+    get_event_index_covering_position(position) {
         let events = this.reverse_events;
         let low = 0;
         let high = events.length - 1;
@@ -85,9 +97,15 @@ class DocumentModel {
         return result;
     }
 
+    // Exact-position lookup in reverse_events; returns the event index or null if no event starts/ends at position.
+    get_event_index_at_position(position) {
+        let idx = this.event_index_by_position.get(make_position_key(position));
+        return idx !== undefined ? idx : null;
+    }
+
     // Reverse lookup: returns the active PathNode enclosing position, or null if outside any container.
     get_active_path_node_at_position(position) {
-        let idx = this.get_event_index_at_position(position);
+        let idx = this.get_event_index_covering_position(position);
         if (idx === -1) {
             return null;
         }
@@ -132,13 +150,13 @@ function collect_container_events(node, parent_path_node, root_index, events) {
 // * line_nums: number[]
 // * returns:   DocumentModel
 function build_document_model(lines, line_nums) {
-    let records = json_parse.parse_json_objects(lines, line_nums);
+    let full_objects = json_parse.parse_json_objects(lines, line_nums);
     let reverse_events = [];
-    for (let root_index = 0; root_index < records.length; root_index++) {
-        collect_container_events(records[root_index], null, root_index, reverse_events);
+    for (let root_index = 0; root_index < full_objects.length; root_index++) {
+        collect_container_events(full_objects[root_index], null, root_index, reverse_events);
     }
-    let is_single_root = (records.length === 1);
-    return new DocumentModel(reverse_events, is_single_root, records.length);
+    let is_single_root = (full_objects.length === 1);
+    return new DocumentModel(reverse_events, is_single_root, full_objects.length);
 }
 
 

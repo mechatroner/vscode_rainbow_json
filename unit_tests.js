@@ -754,9 +754,9 @@ test('find_container_path_at_position locates containers on keys, colons, bracke
         '}'
     ];
     const line_nums = lines.map((_, idx) => idx);
-    const records = parse_json_objects(lines, line_nums);
-    assertEquals(records.length, 1);
-    const root = records[0];
+    const full_objects = parse_json_objects(lines, line_nums);
+    assertEquals(full_objects.length, 1);
+    const root = full_objects[0];
 
     // Root opening brace
     assertArraysAreEqual(rainbow_utils.find_container_path_at_position(root, { line: 0, character: 0 }), []);
@@ -792,9 +792,9 @@ test('find_node_by_path locates root, nested keys, array indices, and returns nu
         '  ]',
         '}'
     ];
-    const records = parse_json_objects(lines, lines.map((_, idx) => idx));
-    assertEquals(records.length, 1);
-    const root = records[0];
+    const full_objects = parse_json_objects(lines, lines.map((_, idx) => idx));
+    assertEquals(full_objects.length, 1);
+    const root = full_objects[0];
 
     assertEquals(rainbow_utils.find_node_by_path(root, []), root);
     const items_node = rainbow_utils.find_node_by_path(root, ['groups', 0, 'items']);
@@ -889,7 +889,8 @@ test('document_model handles empty containers, empty input, and syntax errors', 
     assertEquals(empty_model.is_single_root, false);
     assertEquals(empty_model.root_count, 0);
     assertEquals(empty_model.reverse_events.length, 0);
-    assertEquals(empty_model.get_event_index_at_position({ line: 0, character: 0 }), -1);
+    assertEquals(empty_model.get_event_index_covering_position({ line: 0, character: 0 }), -1);
+    assertEquals(empty_model.get_event_index_at_position({ line: 0, character: 0 }), null);
 
     const empty_obj = document_model.build_document_model(['{"a": {}, "b": []}'], [0]);
     assertEquals(empty_obj.is_single_root, true);
@@ -927,6 +928,33 @@ test('document_model handles escaped keys and multi-line row start tracking', ()
     assertEquals(mid_row.start.line, 2);
     assertEquals(mid_row.start.character, 4);
     assertEquals(model.get_active_path_node_at_position({ line: 0, character: 0 }).depth, 0);
+});
+
+test('document_model exact-position get_event_index_at_position lookup', () => {
+    const lines = [
+        '{',
+        '  "rows": [',
+        '    ["Alice", 34]',
+        '  ]',
+        '}'
+    ];
+    const model = document_model.build_document_model(lines, lines.map((_, idx) => idx));
+
+    // Exact 'start' event positions
+    assertEquals(model.get_event_index_at_position({ line: 0, character: 0 }), 0);
+    assertEquals(model.get_event_index_at_position({ line: 2, character: 4 }), 2);
+    // Exact exclusive 'end' event position for row 0
+    assertEquals(model.get_event_index_at_position({ line: 2, character: 17 }), 3);
+    // Interior position has no exact event (while covering lookup finds row 0)
+    assertEquals(model.get_event_index_at_position({ line: 2, character: 8 }), null);
+    assertEquals(model.get_event_index_covering_position({ line: 2, character: 8 }), 2);
+
+    // Adjacent stream objects where exclusive end of object 0 equals start of object 1
+    const adjacent_model = document_model.build_document_model(['{"a":1}{"b":2}'], [0]);
+    const boundary_idx = adjacent_model.get_event_index_at_position({ line: 0, character: 7 });
+    assertEquals(boundary_idx, 2);
+    assertEquals(adjacent_model.reverse_events[boundary_idx].event_type, 'start');
+    assertEquals(adjacent_model.reverse_events[boundary_idx].path_node.root_index, 1);
 });
 
 // Parse command line arguments

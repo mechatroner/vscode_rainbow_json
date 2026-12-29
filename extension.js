@@ -330,6 +330,19 @@ function push_current_node(document, keys_to_highlight, node, current_path, last
     return current_range_end;
 }
 
+// Returns the root-to-object quoted object key path using doc_model so partial viewport slices keep exact ancestor context.
+function get_initial_quoted_key_path(doc_model, full_object) {
+    if (!doc_model || !full_object.start_position) {
+        return [];
+    }
+    let path_node = doc_model.get_active_path_node_at_position(full_object.start_position);
+    if (!path_node) {
+        return [];
+    }
+    return path_node.toArray().filter(is_string_path_part).map(part => JSON.stringify(part));
+}
+
+
 // Recursively traverses a parsed JSON node tree and pushes semantic tokens for all matching highlighted keys.
 // Signature:
 // * keys_to_highlight:  string[]
@@ -352,16 +365,16 @@ function push_node_tokens(document, keys_to_highlight, node, path, lastPushedPos
 }
 
 
-function get_dataset_range_for_doc(document, dataset_path, parsed_records, parsing_range) {
+function get_dataset_range_for_doc(document, dataset_path, parsed_full_objects, parsing_range) {
     let root_node = null;
-    if (parsing_range.start.line === 0 && parsing_range.end.line >= document.lineCount - 1 && parsed_records.length === 1) {
-        root_node = parsed_records[0];
+    if (parsing_range.start.line === 0 && parsing_range.end.line >= document.lineCount - 1 && parsed_full_objects.length === 1) {
+        root_node = parsed_full_objects[0];
     } else {
         let [all_lines, all_line_nums] = parse_document_range(vscode, document, new vscode.Range(0, 0, document.lineCount, 0));
         try {
-            let all_records = json_parse.parse_json_objects(all_lines, all_line_nums);
-            if (all_records.length === 1) {
-                root_node = all_records[0];
+            let all_full_objects = json_parse.parse_json_objects(all_lines, all_line_nums);
+            if (all_full_objects.length === 1) {
+                root_node = all_full_objects[0];
             }
         } catch (_e) {
             return null;
@@ -384,7 +397,7 @@ function get_dataset_range_for_doc(document, dataset_path, parsed_records, parsi
 
 
 // Computes the range within parsing_range where default JSON syntax highlighting should be wiped out, or null to keep default syntax everywhere.
-function get_wipeout_range(document, parsed_records, parsing_range) {
+function get_wipeout_range(document, parsed_full_objects, parsing_range) {
     let config = vscode.workspace.getConfiguration('rainbow-json');
     let default_json_syntax = config.get('default_json_syntax', 'external');
     let doc_dataset = document.fileName ? per_doc_dataset.get(document.fileName) : null;
@@ -402,7 +415,7 @@ function get_wipeout_range(document, parsed_records, parsing_range) {
     if (doc_dataset.dataset_range !== undefined && doc_dataset.dataset_range_version === document.version) {
         dataset_range = doc_dataset.dataset_range;
     } else {
-        dataset_range = get_dataset_range_for_doc(document, doc_dataset.dataset_path, parsed_records, parsing_range);
+        dataset_range = get_dataset_range_for_doc(document, doc_dataset.dataset_path, parsed_full_objects, parsing_range);
         if (dataset_range !== null) {
             doc_dataset.dataset_range = dataset_range;
             doc_dataset.dataset_range_version = document.version;
@@ -510,18 +523,21 @@ class RainbowTokenProvider {
 
         let parsing_range = extend_range_by_margin(vscode, document, range, 100);
         let [lines, line_nums] = parse_document_range(vscode, document, parsing_range);
-        let records;
+        let full_objects;
         try {
-            records = json_parse.parse_json_objects(lines, line_nums);
+            full_objects = json_parse.parse_json_objects(lines, line_nums);
         } catch (e) {
             // If parsing fails, return empty tokens
             return builder.build();
         }
-        let wipeout_range = get_wipeout_range(document, records, parsing_range);
+        let doc_dataset = document.fileName ? per_doc_dataset.get(document.fileName) : null;
+        let doc_model = doc_dataset ? doc_dataset.document_model : null;
+        let wipeout_range = get_wipeout_range(document, full_objects, parsing_range);
         let lastPushedPosition = parsing_range.start;
-        for (let record of records) {
+        for (let full_object of full_objects) {
+            let initial_path = get_initial_quoted_key_path(doc_model, full_object);
             // TODO consider passing extracted lines array instead of document itself or consider not extracting lines in the first place.
-            lastPushedPosition = push_node_tokens(document, keys_to_highlight, record, /*path=*/[], lastPushedPosition, wipeout_range, builder, ambient_ranges);
+            lastPushedPosition = push_node_tokens(document, keys_to_highlight, full_object, initial_path, lastPushedPosition, wipeout_range, builder, ambient_ranges);
         }
         push_ambient_tokens_between_positions(document, ambient_token_type, lastPushedPosition, parsing_range.end, wipeout_range, builder, ambient_ranges);
 
@@ -633,15 +649,15 @@ function find_key_path_at_position(node, position, current_path) {
 
 function get_key_path_at_cursor(document, position) {
     let [lines, line_nums] = parse_document_range(vscode, document, new vscode.Range(0, 0, document.lineCount, 0));
-    let records;
+    let full_objects;
     try {
-        records = json_parse.parse_json_objects(lines, line_nums);
+        full_objects = json_parse.parse_json_objects(lines, line_nums);
     } catch (_e) {
         return null;
     }
 
-    for (let record of records) {
-        let path = find_key_path_at_position(record, position, []);
+    for (let full_object of full_objects) {
+        let path = find_key_path_at_position(full_object, position, []);
         if (path) {
             return path;
         }
@@ -1367,19 +1383,19 @@ function use_as_dataset_root() {
     }
 
     let [lines, line_nums] = parse_document_range(vscode, document, new vscode.Range(0, 0, document.lineCount, 0));
-    let records = null;
+    let full_objects = null;
     try {
-        records = json_parse.parse_json_objects(lines, line_nums);
+        full_objects = json_parse.parse_json_objects(lines, line_nums);
     } catch (e) {
         vscode.window.showErrorMessage(`Failed to parse JSON document: ${e.message}`);
         return;
     }
-    if (!records || records.length !== 1) {
+    if (!full_objects || full_objects.length !== 1) {
         vscode.window.showErrorMessage('Use as Dataset Root is only supported for single-object JSON files');
         return;
     }
 
-    let target_path = rainbow_utils.find_container_path_at_position(records[0], editor.selection.active);
+    let target_path = rainbow_utils.find_container_path_at_position(full_objects[0], editor.selection.active);
     if (target_path === null) {
         vscode.window.showErrorMessage('Place cursor on a JSON array or object to use as dataset root');
         return;
