@@ -806,6 +806,7 @@ test('find_node_by_path locates root, nested keys, array indices, and returns nu
     assertEquals(rainbow_utils.find_node_by_path(root, ['missing']), null);
 });
 
+// AI-GENERATED UNIT TEST
 test('document_model reverse lookup for nested object and array', () => {
     const lines = [
         '{',
@@ -855,6 +856,7 @@ test('document_model reverse lookup for nested object and array', () => {
     assertEquals(model.get_active_path_node_at_position({ line: 6, character: 1 }), null);
 });
 
+// AI-GENERATED UNIT TEST
 test('document_model handles 2D array root and stream of arrays', () => {
     const lines_2d = [
         '[',
@@ -884,6 +886,7 @@ test('document_model handles 2D array root and stream of arrays', () => {
     assertEquals(stream_model.get_active_path_node_at_position({ line: 1, character: 0 }).root_index, 1);
 });
 
+// AI-GENERATED UNIT TEST
 test('document_model handles empty containers, empty input, and syntax errors', () => {
     const empty_model = document_model.build_document_model(['   ', ''], [0, 1]);
     assertEquals(empty_model.is_single_root, false);
@@ -907,6 +910,7 @@ test('document_model handles empty containers, empty input, and syntax errors', 
     assertThrows(() => document_model.build_document_model(['{"a": 1,}'], [0]), 'trailing comma', JsonSyntaxError);
 });
 
+// AI-GENERATED UNIT TEST
 test('document_model handles escaped keys and multi-line row start tracking', () => {
     const lines = [
         '{',
@@ -930,6 +934,7 @@ test('document_model handles escaped keys and multi-line row start tracking', ()
     assertEquals(model.get_active_path_node_at_position({ line: 0, character: 0 }).depth, 0);
 });
 
+// AI-GENERATED UNIT TEST
 test('document_model exact-position get_event_index_at_position lookup', () => {
     const lines = [
         '{',

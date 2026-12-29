@@ -13,5 +13,6 @@
 ## Project Conventions
 
 - Keep the extension and test suite dependency-free (no runtime dependencies; avoid adding test framework dependencies).
+- Always annotate every fully AI-generated unit test method with an `AI-GENERATED UNIT TEST` comment tag (e.g. `// AI-GENERATED UNIT TEST` in JavaScript).
 - JavaScript targets `ecmaVersion: 8` (see `eslint.config.mjs`): avoid optional chaining (`?.`), nullish coalescing (`??`), and optional `catch` bindings, and always terminate statements with semicolons.
 - See `DEV_README.md` for linting, packaging checks, and publishing commands.
